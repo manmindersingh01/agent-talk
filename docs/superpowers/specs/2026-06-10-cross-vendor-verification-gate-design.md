@@ -387,7 +387,9 @@ two-phase adversary (blind tests + normalized-diff review) · runtime model-fami
 SQLite state machine with fail-closed invariant + totalized verdict alphabet · idempotent
 worktrees + journal replay · atomic version-stamped corpus · PASS-requires-executed-assertion ·
 **selective/risk-triggered gating** (§18) · **agent-profiles config + onboarding** as the
-adoption wedge (§19) · the pre-registered 4-arm eval running alongside the build.
+adoption wedge (§19) · **running-summary intent capture + checkpoint/delta verification** (§20) ·
+**autonomy dial: Approval default + Auto** (§21) · the pre-registered 4-arm eval running alongside
+the build.
 
 **Out (deferred / conceded):** blocking-mode auto-bounce · learned arbiter · per-vendor
 blind-spot routing · ACP adapter · Gemini/Cursor/Copilot adapters · semantic diff · single-vendor
@@ -498,7 +500,106 @@ platform-absorption risk we walked away from. Therefore:
 
 ---
 
-## 20. Open questions
+## 20. Data model & state lifecycle
+
+Each verification is a **case** with a durable record. This section defines what we capture, what
+we pass, what we keep forever, and — critically — what we throw away.
+
+### The case file (durable record)
+
+| Field | What it is |
+|---|---|
+| `intent` | a **running summary** of what the user is trying to build (not the chat) |
+| `contract` | Tier-1 intent + the user's answers to `unresolved[]` + Tier-2 evidence (§7) |
+| `diff` | what actually changed, captured from **git** (the source of truth, §9) |
+| `build_provenance` | which agent built it: provider, model-family, CLI version, token/cost |
+| `adversary_artifacts` | the blind tests it authored, their results/exit codes, the verdict (§8) |
+| `human_arbitration` | on an objection, the user's verdict: real-bug / spec-gap / noise / contract-ambiguity |
+| `state` | where the case is in the machine (§10) |
+| `baseline_ref` | the last verified commit this delta was measured against (see below) |
+
+**This durable record *is* the corpus** (§17). The `human_arbitration` field is the moat — nobody
+else collects cross-vendor disagreements with ground-truth human verdicts.
+
+### Keep vs. throw away
+
+| Keep forever (corpus) | Throw away (scaffolding) |
+|---|---|
+| intent, contract, diff, provenance, adversary artifacts, arbitration, state | the chat / the implementer's reasoning · build & verify worktrees · intermediate files |
+
+Discarding the implementer's reasoning is **not** an optimization — it is **required** for verifier
+independence (§8). It is also a large simplifier: we never need to capture or store the conversation.
+
+### Capturing intent: a running summary
+
+We keep a short, evolving note of the current goal, auto-generated as the user works. It can be
+wrong, so in **Approval mode** (§21) we confirm it before it becomes the contract; in **Auto mode**
+we use our best guess. The summary + the diff are what the contract compiles from.
+
+### The "done" signal (when to gate)
+
+The default trigger is a **git commit** — the developer's natural "this chunk is done" signal, so no
+new habit is imposed. The commit is then passed through the **selective risk filter** (§18): risky
+commits gate, boring ones pass through. Other triggers: explicit `tribunal run --verify`, or the
+one-shot `tribunal run "<instruction>"` orchestrated mode (what the walking-skeleton sub-plan builds).
+
+### Checkpoint / baseline / delta (the continuous-work model)
+
+The user keeps building, so the diff is a moving target. We verify **only the change since the last
+verified point**:
+
+- `baseline_ref` = the last commit that passed the gate ("the last spot we blessed").
+- Each gate verifies the **delta** between now and `baseline_ref`, never the whole project.
+- A `PASS` **advances** the baseline to the new commit.
+
+Like a checkpoint in a game: once a stretch is cleared, we never re-run it — we only check what comes
+after. This keeps cost bounded as the project grows (reinforcing §18's economics).
+
+### Remembered answers
+
+Answers to contract `unresolved[]` questions are remembered at the **project** level (e.g. *"rate
+limits are per-account; throttled requests return 429"*) so the compiler stops re-asking. Reuse is
+governed by the autonomy dial (§21): confirmed in Approval mode, applied silently in Auto.
+
+---
+
+## 21. Autonomy modes (the dial)
+
+A single **autonomy dial** governs how much Tribunal asks before it acts. It unifies several
+otherwise-separate knobs into one setting.
+
+| Decision | **Manual** | **Approval** (default) | **Auto** |
+|---|---|---|---|
+| Intent summary (§20) | you write it | we draft, you confirm | we use our best guess |
+| Contract `unresolved[]` (§7) | you answer all | we propose, you approve | we decide and proceed |
+| Remembered answers (§20) | always ask | confirm before reuse | reuse silently |
+| Gate trigger (§18/§20) | you trigger each gate | we suggest, you confirm | fires on its own |
+| Advance checkpoint (§20) | you confirm | we suggest | automatic on PASS |
+
+**Default = Approval**, mirroring the advisory-first posture — earn trust before acting unattended.
+
+### Auto-mode guardrails (non-negotiable)
+
+Auto means "handle the routine yourself," **not** "never stop." Even in Auto, Tribunal MUST:
+
+1. **Never silently pass an objection it cannot resolve** — an unresolved `OBJECTION` always
+   surfaces (or, in blocking mode, blocks).
+2. **Never reuse a remembered answer that contradicts the current task** — conflicts force a question.
+3. **Never advance the baseline past unverified or objected work.**
+
+### Relationship to advisory/blocking (§3, §10)
+
+These are **orthogonal axes**, not the same thing:
+
+- **Autonomy dial** = how much Tribunal *asks before acting*.
+- **Advisory vs. blocking** = what happens to *unverified work* (warn-and-surface vs. hard-block).
+
+In v1 (advisory-only), the dial primarily governs intent confirmation, contract-gap resolution,
+remembered-answer reuse, and gate triggering.
+
+---
+
+## 22. Open questions
 
 1. Test-runner sandboxing: "allow tests (Bash) but not network" is not cleanly expressible in
    most vendor sandbox flags — what's the v1 containment story for the adversary worktree?
@@ -513,3 +614,11 @@ platform-absorption risk we walked away from. Therefore:
    without missing the expensive class?
 7. Onboarding (§19): minimum number of clicks/config to a first verified run, and how to make the
    "pick an independent checker" step teach the independence idea without friction.
+8. Baseline granularity (§20): is "last verified commit" right, or do per-hunk/partial-file
+   baselines ever matter?
+9. Running summary (§20): generated automatically from activity, or user-named per unit? How do we
+   detect and correct drift before a stale summary corrupts a contract?
+10. Autonomy dial (§21): one global setting, or per-decision overrides (e.g. Auto for triggering but
+    Approval for contract gaps)?
+11. Remembered answers (§20): scoped per-repo or per-project? How are they versioned when a
+    project's conventions change, so a stale "use 429" answer doesn't silently misguide a gate?
