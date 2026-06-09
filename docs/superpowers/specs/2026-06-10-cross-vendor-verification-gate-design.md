@@ -63,6 +63,11 @@ honestly*, not to assume the answer.
 Solo developer, local-first, one repo, the heterogeneous CLI agents they already pay for.
 Solo is the **free, viral adoption** layer; monetization (§17) targets small teams later.
 
+**The gate is selective, not blanket** (§18). You keep vibe-coding small changes in chat as
+normal; verification fires only where being wrong is expensive. The honest pitch is *"the scary
+changes are verified; everything else stays fast"* — **not** *"everything is double-checked"*
+(which would 2× your whole token bill, feel slow, and get disabled in a day).
+
 ---
 
 ## 3. Vocabulary
@@ -381,7 +386,8 @@ verdict.json with conductor-run tests · two-tier contract with human `unresolve
 two-phase adversary (blind tests + normalized-diff review) · runtime model-family guard · explicit
 SQLite state machine with fail-closed invariant + totalized verdict alphabet · idempotent
 worktrees + journal replay · atomic version-stamped corpus · PASS-requires-executed-assertion ·
-the pre-registered 4-arm eval running alongside the build.
+**selective/risk-triggered gating** (§18) · **agent-profiles config + onboarding** as the
+adoption wedge (§19) · the pre-registered 4-arm eval running alongside the build.
 
 **Out (deferred / conceded):** blocking-mode auto-bounce · learned arbiter · per-vendor
 blind-spot routing · ACP adapter · Gemini/Cursor/Copilot adapters · semantic diff · single-vendor
@@ -423,7 +429,76 @@ features.
 
 ---
 
-## 18. Open questions
+## 18. Selective / risk-triggered gating (must-have v1)
+
+Blanket verification is a product-killing mistake: it ~2×'s the entire token bill, feels slow,
+and gets disabled. The gate earns its cost **only** where a correlated blind-spot bug is both
+*plausible* and *expensive*. So the gate is **off by default and triggered by risk**, leaving
+small/cheap changes untouched.
+
+**A cheap, fast risk classifier** (heuristics first; an optional small/cheap LLM second — never
+the expensive adversary) scores each instruction + resulting diff and decides whether to gate:
+
+| Gate fires (worth 2×) | Gate stays out of the way |
+|---|---|
+| auth, payments, crypto, access control | typos, formatting, comments |
+| input validation / untrusted-data paths | logging, docs, throwaway scripts |
+| DB migrations, deletes, money math | renames, small local refactors with green tests |
+| high blast-radius / public-API change | trivial, well-tested changes |
+| ambiguous instruction (Tier-1 `unresolved[]` is large) | — |
+| explicit `tribunal run --verify` | explicit `--no-verify` |
+
+- **Default posture: conservative skip.** The tool is *invisible until it matters*. The user
+  sets a **sensitivity dial** and can mark always-verify globs (`src/auth/**`, `**/migrations/**`).
+- **Economic reframe:** you pay 2× on the ~10–20% of changes that carry real risk, not on
+  everything. This is the difference between a tool people keep and one they uninstall (it
+  directly mitigates the noise/cost kill risk in §16).
+- Advisory-only in v1, so a wrong *trigger* decision is cheap (a skipped gate is the status quo;
+  an over-eager gate is one ignorable advisory).
+
+---
+
+## 19. Agent profiles, onboarding & the adoption wedge
+
+**The wedge is intuitive setup.** Discovery/config friction for multi-agent workflows is real —
+even multi-year Claude Code users don't know they can route different models to different jobs.
+A simple *"define your agent: purpose → provider → model"* surface is a strong on-ramp, and our
+product **needs this config anyway** (the diversity guard, §12, requires knowing the resolved
+provider/model of both sides).
+
+- **Agent profile** = `{ purpose ∈ {builder, checker}, provider, model }`. The onboarding is:
+  pick your **builder**, pick an **independent checker**, done.
+- The UI shows a **live independence check** (builder vs. checker family → ✅ independent /
+  ⚠️ same family = weak gate), turning §12 from a hidden invariant into a visible, teachable moment.
+- **Local-first / CLI-first with a light UI** — *not* a heavy Electron cockpit (that category is
+  the one churning: Conductor, Crystal).
+
+### Adoption wedge ≠ moat (load-bearing principle)
+
+| Adoption wedge | Moat |
+|---|---|
+| Why someone *starts* (great UX, intuitive setup) — **this section** | Why they can't get it free from a platform in 6 months (cross-vendor verification + corpus, §17) |
+
+UX is the **most copyable** thing there is — a platform owner ships an equivalent config screen
+in one release. So the intuitive setup is how people *get to* the moat; **it is not itself the
+moat.** We never let the product drift into "a prettier model-config router."
+
+### Non-goal: implementation routing
+
+We explicitly do **not** own generic *"backend → Sonnet, content → Codex"* role/filetype
+routing. It is commoditized (CrewAI, LangGraph, **Claude Code Agent Teams**) and re-opens the
+platform-absorption risk we walked away from. Therefore:
+
+- `purpose` stays **builder vs. checker**, never a filetype/role DAG.
+- The conductor is **agnostic to how the diff was produced** — bring your own workflow/router
+  (Agent Teams, a shell script, manual); `tribunal verify` gates whatever diff appears.
+- The only routing we invest in is **learned adversary selection** (§17, deferred) — "which
+  vendor best catches this class of bug," driven by the corpus. That routing is *ours*; builder
+  routing is not.
+
+---
+
+## 20. Open questions
 
 1. Test-runner sandboxing: "allow tests (Bash) but not network" is not cleanly expressible in
    most vendor sandbox flags — what's the v1 containment story for the adversary worktree?
@@ -433,3 +508,8 @@ features.
    class that justifies cross-vendor, or only the easy class CI already catches?
 4. Minimum corpus size before any learned component is trustworthy.
 5. Naming + license model for the OSS core vs. paid arbiter.
+6. Risk-classifier (§18) accuracy: what's the false-skip rate (gated change wrongly skipped) we
+   can tolerate, and what's the right default sensitivity so the tool is invisible-until-it-matters
+   without missing the expensive class?
+7. Onboarding (§19): minimum number of clicks/config to a first verified run, and how to make the
+   "pick an independent checker" step teach the independence idea without friction.
