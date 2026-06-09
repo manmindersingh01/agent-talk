@@ -29,6 +29,7 @@ export const VerdictSchema = z.discriminatedUnion('status', [
 ]);
 export type Verdict = z.infer<typeof VerdictSchema>;
 
+/** Note: diff.isEmpty is not persisted — the conductor asserts non-empty before calling this. */
 export async function writeVerifyInputs(worktreeDir: string, contract: Contract, diff: Diff): Promise<void> {
   const p = tribunalPaths(worktreeDir);
   await fs.mkdir(p.base, { recursive: true });
@@ -41,14 +42,14 @@ export async function loadVerdict(worktreeDir: string): Promise<Verdict> {
   let raw: string;
   try {
     raw = await fs.readFile(p.verdictFile, 'utf8');
-  } catch {
-    throw new Error(`No verdict written at ${p.verdictFile}`);
+  } catch (cause) {
+    throw new Error(`No verdict written at ${p.verdictFile}`, { cause });
   }
   let json: unknown;
   try {
     json = JSON.parse(raw);
-  } catch {
-    throw new Error(`verdict.json is not valid JSON at ${p.verdictFile}`);
+  } catch (cause) {
+    throw new Error(`verdict.json is not valid JSON at ${p.verdictFile}`, { cause });
   }
   return VerdictSchema.parse(json);
 }

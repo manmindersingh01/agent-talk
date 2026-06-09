@@ -45,6 +45,14 @@ describe('protocol', () => {
     await expect(loadVerdict(dir)).rejects.toThrow(/No verdict/);
   });
 
+  it('throws when verdict.json is corrupt JSON', async () => {
+    const dir = await tmpDir();
+    const p = tribunalPaths(dir);
+    await fs.mkdir(p.base, { recursive: true });
+    await fs.writeFile(p.verdictFile, '{bad json', 'utf8');
+    await expect(loadVerdict(dir)).rejects.toThrow(/not valid JSON/);
+  });
+
   it('rejects a verdict with an unknown status', () => {
     expect(() => VerdictSchema.parse({ status: 'MAYBE' })).toThrow();
   });
