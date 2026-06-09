@@ -5,7 +5,7 @@
   "type": "module",
   "bin": { "tribunal": "dist/bin.js" },
   "scripts": {
-    "build": "tsc -p tsconfig.json",
+    "build": "tsc -p tsconfig.build.json",
     "dev": "tsx src/bin.ts",
     "test": "vitest run",
     "test:watch": "vitest"
