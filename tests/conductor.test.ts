@@ -43,4 +43,16 @@ describe('conductor.run', () => {
       adversary: new FakeAdapter(),
     })).rejects.toBeInstanceOf(EmptyDiffError);
   });
+
+  it('propagates loadVerdict error when the adversary writes no verdict', async () => {
+    const repo = await makeTempRepo(); repos.push(repo);
+    const noopAdversary = new FakeAdapter();
+    noopAdversary.verify = async () => {};
+    await expect(run({
+      repoDir: repo,
+      instruction: { text: 'do thing' },
+      primary: new FakeAdapter({ filesToWrite: { 'f.txt': 'x\n' } }),
+      adversary: noopAdversary,
+    })).rejects.toThrow(/No verdict/);
+  });
 });

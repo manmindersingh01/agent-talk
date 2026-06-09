@@ -34,6 +34,8 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
     const diff = await captureDiff(wtA.dir);
     if (diff.isEmpty) throw new EmptyDiffError();
 
+    // Compiled after build only because the skeleton compiler is pure/instruction-only.
+    // Sub-plan #3's Tier-1 compiler MUST move before primary.build (spec §5).
     const contract = compileContract(instruction);
 
     const wtB = await createWorktree(repoDir, 'verify');
@@ -43,9 +45,13 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
       const verdict = await loadVerdict(wtB.dir);
       return { contract, diff, verdict };
     } finally {
-      await removeWorktree(repoDir, wtB);
+      await removeWorktree(repoDir, wtB).catch((e) =>
+        console.error('[tribunal] cleanup failed for verify worktree:', e),
+      );
     }
   } finally {
-    await removeWorktree(repoDir, wtA);
+    await removeWorktree(repoDir, wtA).catch((e) =>
+      console.error('[tribunal] cleanup failed for build worktree:', e),
+    );
   }
 }
