@@ -16,7 +16,8 @@ function git(repoDir: string, args: string[]) {
 
 /** Create a worktree at HEAD, OUTSIDE the repo tree (tmpdir) so it never pollutes the repo's own diff. */
 export async function createWorktree(repoDir: string, label: string): Promise<Worktree> {
-  const id = `${label}-${randomUUID().slice(0, 8)}`;
+  const safeLabel = label.replace(/[^a-zA-Z0-9_-]/g, '-');
+  const id = `${safeLabel}-${randomUUID().slice(0, 8)}`;
   const dir = path.join(os.tmpdir(), 'tribunal-worktrees', id);
   const branch = `tribunal/${id}`;
   await fs.mkdir(path.dirname(dir), { recursive: true });
@@ -24,10 +25,10 @@ export async function createWorktree(repoDir: string, label: string): Promise<Wo
   return { dir, branch };
 }
 
-/** Git is the diff source of truth. Empty diff is detected here and treated as an error by the conductor. */
+/** Git is the diff source of truth. Empty diff is detected here and treated as an error by the conductor. Call once per worktree lifecycle — the staging index is not reset between calls. */
 export async function captureDiff(worktreeDir: string): Promise<Diff> {
-  await execa('git', ['-C', worktreeDir, 'add', '-A']);
-  const { stdout } = await execa('git', ['-C', worktreeDir, 'diff', '--staged']);
+  await git(worktreeDir, ['add', '-A']);
+  const { stdout } = await git(worktreeDir, ['diff', '--staged']);
   return { patch: stdout, isEmpty: stdout.trim() === '' };
 }
 
