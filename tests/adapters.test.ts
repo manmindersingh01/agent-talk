@@ -25,7 +25,9 @@ describe('ClaudeAdapter', () => {
     expect(c.args).toContain('-p');
     expect(c.args).toContain('--permission-mode');
     expect(c.args).toContain('acceptEdits');
-    expect(c.args).toContain('--bare');
+    expect(c.args).not.toContain('--bare');
+    expect(c.args).toContain('--output-format');
+    expect(c.args).toContain('--allowedTools');
     expect(c.args.join(' ')).toContain('add rate limiting');
   });
 

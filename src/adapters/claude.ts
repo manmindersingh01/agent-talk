@@ -24,8 +24,10 @@ export class ClaudeAdapter implements AgentAdapter {
   constructor(private readonly spawn: Spawn = realSpawn) {}
 
   private headlessFlags(): string[] {
-    // Spec §11 flag triple: auto-approve edits + tool allow-list + non-interactive --bare.
-    return ['--output-format', 'json', '--permission-mode', 'acceptEdits', '--allowedTools', 'Bash,Read,Edit', '--bare'];
+    // Spec §11 flag triple: auto-approve edits + tool allow-list, non-interactive via -p.
+    // NOTE: --bare (per the original spec) drops the auth context on claude v2.1.170
+    // ("Not logged in"), verified 2026-06-10 — so it is deliberately omitted.
+    return ['--output-format', 'json', '--permission-mode', 'acceptEdits', '--allowedTools', 'Bash,Read,Edit'];
   }
 
   async build(instruction: Instruction, worktreeDir: string): Promise<void> {
