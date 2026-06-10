@@ -3,9 +3,10 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { randomUUID } from 'node:crypto';
-import { makeProgram, type RunFn, type AskFn, type StartWatchFn, type LaunchChatFn } from '../src/cli.js';
+import { makeProgram, type RunFn, type AskFn, type StartWatchFn, type LaunchChatFn, type ReadStdinFn } from '../src/cli.js';
 import type { RunOptions, RunOutcome } from '../src/conductor.js';
 import { configPath, loadConfig } from '../src/config.js';
+import { intentPath } from '../src/intent.js';
 
 function makeTmpDir(): Promise<string> {
   const dir = path.join(os.tmpdir(), `tribunal-cli-test-${randomUUID().slice(0, 8)}`);
@@ -228,6 +229,70 @@ describe('cli', () => {
       // tribunalBin must be a non-empty string containing the executable path
       expect(calls[0]!.tribunalBin).toBeTruthy();
       expect(calls[0]!.tribunalBin).toContain(process.execPath);
+    });
+  });
+
+  describe('capture-intent command', () => {
+    let tmpDir: string;
+
+    afterEach(async () => {
+      if (tmpDir) await fs.rm(tmpDir, { recursive: true, force: true });
+    });
+
+    it('happy path: valid stdin writes the prompt to intent.jsonl with a valid ISO at', async () => {
+      tmpDir = await makeTmpDir();
+      const fakeStdin: ReadStdinFn = async () =>
+        JSON.stringify({ prompt: 'add rate limiting', session_id: 'x' });
+      const program = makeProgram(undefined, undefined, undefined, undefined, fakeStdin);
+      await program.parseAsync(['node', 'tribunal', 'capture-intent', '--repo', tmpDir]);
+      const filePath = intentPath(tmpDir);
+      const raw = await fs.readFile(filePath, 'utf8');
+      const line = JSON.parse(raw.trim());
+      expect(line.prompt).toBe('add rate limiting');
+      // at must be a valid ISO string
+      expect(() => new Date(line.at).toISOString()).not.toThrow();
+      expect(new Date(line.at).toISOString()).toBe(line.at);
+    });
+
+    it('garbage stdin: no file created, parseAsync resolves without throwing', async () => {
+      tmpDir = await makeTmpDir();
+      const fakeStdin: ReadStdinFn = async () => 'not json';
+      const program = makeProgram(undefined, undefined, undefined, undefined, fakeStdin);
+      // must resolve, not throw
+      await expect(
+        program.parseAsync(['node', 'tribunal', 'capture-intent', '--repo', tmpDir]),
+      ).resolves.toBeDefined();
+      // no file written
+      const filePath = intentPath(tmpDir);
+      await expect(fs.access(filePath)).rejects.toThrow();
+    });
+
+    it('whitespace-only prompt: no write', async () => {
+      tmpDir = await makeTmpDir();
+      const fakeStdin: ReadStdinFn = async () => JSON.stringify({ prompt: '   ' });
+      const program = makeProgram(undefined, undefined, undefined, undefined, fakeStdin);
+      await program.parseAsync(['node', 'tribunal', 'capture-intent', '--repo', tmpDir]);
+      const filePath = intentPath(tmpDir);
+      await expect(fs.access(filePath)).rejects.toThrow();
+    });
+
+    it('capture-intent does not appear in --help output (hidden command)', async () => {
+      const logs: string[] = [];
+      const spy = vi.spyOn(process.stdout, 'write').mockImplementation((msg: unknown) => {
+        logs.push(String(msg));
+        return true;
+      });
+      try {
+        const program = makeProgram();
+        try {
+          await program.parseAsync(['node', 'tribunal', '--help']);
+        } catch {
+          // exitOverride throws on --help
+        }
+      } finally {
+        spy.mockRestore();
+      }
+      expect(logs.join('')).not.toContain('capture-intent');
     });
   });
 });

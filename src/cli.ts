@@ -22,10 +22,17 @@ import { startWatch } from './watch.js';
 import type { WatchDeps } from './watch.js';
 import { launchChat, makeRealChatDeps, shq } from './chat.js';
 import type { ChatDeps } from './chat.js';
+import { appendIntent } from './intent.js';
 
 export type RunFn = (opts: RunOptions) => Promise<RunOutcome>;
 export type StartWatchFn = typeof startWatch;
 export type LaunchChatFn = (repoDir: string, tribunalBin: string, deps: ChatDeps) => Promise<void>;
+
+/**
+ * Injectable stdin reader for the capture-intent hook command.
+ * Tests inject a fake; default impl reads process.stdin to end.
+ */
+export type ReadStdinFn = () => Promise<string>;
 
 /**
  * Injectable asker for interactive prompts — tests inject a fake; default uses stdin/stdout.
@@ -52,6 +59,16 @@ function makeDefaultAsk(): AskFn {
     } finally {
       rl.close();
     }
+  };
+}
+
+function makeDefaultReadStdin(): ReadStdinFn {
+  return async (): Promise<string> => {
+    const chunks: Buffer[] = [];
+    for await (const chunk of process.stdin) {
+      chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+    }
+    return Buffer.concat(chunks).toString('utf8');
   };
 }
 
@@ -82,6 +99,7 @@ export function makeProgram(
   ask: AskFn = makeDefaultAsk(),
   startWatchImpl: StartWatchFn = startWatch,
   launchChatImpl: LaunchChatFn = launchChat,
+  readStdin: ReadStdinFn = makeDefaultReadStdin(),
 ): Command {
   const program = new Command();
   program
@@ -209,6 +227,34 @@ export function makeProgram(
       // verbatim in a tmux command that a shell will parse.
       const tribunalBin = `${shq(process.execPath)} ${shq(process.argv[1] ?? '')}`;
       await launchChatImpl(repoDir, tribunalBin, makeRealChatDeps());
+    });
+
+  // Hidden command: invoked by the Claude Code UserPromptSubmit hook.
+  // Reads hook JSON from stdin, extracts the user's prompt, and appends it to
+  // .tribunal/intent.jsonl. FAILURE-PROOF: any error whatsoever (unreadable stdin,
+  // invalid JSON, missing/empty prompt, fs error) → return silently without writing.
+  // A hook that throws/exits non-zero can disrupt the user's chat session.
+  program
+    .command('capture-intent', { hidden: true })
+    .option('--repo <dir>', 'target repo directory', process.cwd())
+    .action(async (options: { repo: string }) => {
+      try {
+        const raw = await readStdin();
+        let payload: unknown;
+        try {
+          payload = JSON.parse(raw);
+        } catch {
+          return;
+        }
+        if (typeof payload !== 'object' || payload === null) return;
+        const prompt = (payload as Record<string, unknown>)['prompt'];
+        if (typeof prompt !== 'string') return;
+        const trimmed = prompt.trim();
+        if (trimmed === '') return;
+        await appendIntent(options.repo, { at: new Date().toISOString(), prompt: trimmed });
+      } catch {
+        // swallow all errors silently — hooks must never break the user's session
+      }
     });
 
   return program;
