@@ -142,7 +142,9 @@ export function makeDistiller(
     } catch {
       return null;
     } finally {
-      await fs.rm(tmp, { recursive: true, force: true });
+      // force:true only suppresses ENOENT — swallow everything else too, or a
+      // cleanup failure would violate the never-throw contract of DistillFn.
+      await fs.rm(tmp, { recursive: true, force: true }).catch(() => {});
     }
   };
 }

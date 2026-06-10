@@ -440,6 +440,58 @@ describe('startWatch — intent capture + approval gate', () => {
     expect(rec['intentConfirmed']).toBe(true);
   });
 
+  it('override after SUCCESSFUL distillation: history must not claim a tier1 gate', async () => {
+    const verifyDelta = vi.fn().mockResolvedValue(PASS_OUTCOME);
+    const distilled = {
+      goal: 'distilled goal',
+      acceptanceCriteria: ['c1', 'c2'],
+      assumptions: [],
+      unresolved: ['q1', 'q2'],
+    };
+    const distillFn: DistillFn = vi.fn().mockResolvedValue(distilled);
+
+    const { deps, invokeHandler, historyRecords } = makeDeps({
+      loadConfig: async () => FAKE_CONFIG,
+      loadState: async () => ({ baselineRef: BASE_SHA }),
+      loadIntentSince: vi.fn().mockResolvedValue([ENTRY_A]),
+      makeDistill: vi.fn(() => distillFn),
+      verifyDelta,
+      askWithTimeout: vi.fn().mockResolvedValue('do Y instead'),
+    });
+
+    await startWatch('/repo', deps);
+    await invokeHandler(HEAD_SHA);
+
+    // The verifier judged the override, not the distilled draft —
+    // history must reflect that or the eval corpus is polluted.
+    const callOpts = (verifyDelta as ReturnType<typeof vi.fn>).mock.calls[0][0];
+    expect(callOpts.contract.goal).toBe('do Y instead');
+    const rec = historyRecords[0] as Record<string, unknown>;
+    expect(rec['intentSource']).toBe('user-override');
+    expect(rec['tier1']).toBe(false);
+    expect(rec['unresolvedCount']).toBe(0);
+  });
+
+  it('a throwing loadBlessed degrades to distill-without-blessed instead of aborting the gate', async () => {
+    const verifyDelta = vi.fn().mockResolvedValue(PASS_OUTCOME);
+    const distillFn: DistillFn = vi.fn().mockResolvedValue(null);
+    const { deps, invokeHandler, outLines } = makeDeps({
+      loadConfig: async () => ({ ...FAKE_CONFIG, mode: 'auto' as const }),
+      loadState: async () => ({ baselineRef: BASE_SHA }),
+      loadIntentSince: vi.fn().mockResolvedValue([ENTRY_A]),
+      loadBlessed: vi.fn().mockRejectedValue(new Error('EISDIR')),
+      makeDistill: vi.fn(() => distillFn),
+      verifyDelta,
+    });
+
+    await startWatch('/repo', deps);
+    await invokeHandler(HEAD_SHA);
+
+    expect(distillFn).toHaveBeenCalledWith('/repo', expect.objectContaining({ blessed: null }));
+    expect(verifyDelta).toHaveBeenCalled();
+    expect(outLines.join('\n')).toContain('could not read blessed intent');
+  });
+
   it('approval mode + skip ("s"): verifyDelta never called; baseline+cursor unchanged; history has skippedByUser', async () => {
     const verifyDelta = vi.fn();
     const saveState = vi.fn().mockResolvedValue(undefined);

@@ -123,7 +123,13 @@ export async function startWatch(repoDir: string, deps: WatchDeps): Promise<Watc
     if (entries.length > 0) {
       promptCount = entries.length;
       const prompts = entries.map((e) => e.prompt);
-      const blessed = await loadBlessed(repoDir);
+      // A broken blessed file must degrade the gate, never abort it.
+      let blessed: string | null = null;
+      try {
+        blessed = await loadBlessed(repoDir);
+      } catch {
+        out('⚠ could not read blessed intent — distilling without it');
+      }
       const tier1Contract = await distill(repoDir, { blessed, prompts });
       if (tier1Contract !== null) {
         contract = tier1Contract;
@@ -193,9 +199,13 @@ export async function startWatch(repoDir: string, deps: WatchDeps): Promise<Watc
       } else {
         // User provided replacement intent. promptCount stays = entries consumed
         // (the cursor advances past them on PASS), so the report stays truthful.
+        // The distilled draft (if any) is discarded — history must NOT claim a
+        // tier1 gate for a verifier that judged the raw override instead.
         const overrideGoal = answer.trim();
         contract = { goal: overrideGoal, acceptanceCriteria: [overrideGoal] };
         intentSource = 'user-override';
+        tier1 = false;
+        unresolvedCount = 0;
         intentConfirmed = true;
       }
     }
