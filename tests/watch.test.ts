@@ -12,7 +12,7 @@ import type { AgentAdapter } from '../src/types.js';
 // Helpers
 // ---------------------------------------------------------------------------
 
-const FAKE_CONFIG: Config = { worker: 'claude', observer: 'codex' };
+const FAKE_CONFIG: Config = { worker: 'claude', observer: 'codex', mode: 'approval' };
 const BASE_SHA = 'aaaaaaaaaa';
 const HEAD_SHA = 'bbbbbbbbbb';
 

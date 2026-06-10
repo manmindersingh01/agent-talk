@@ -15,9 +15,13 @@ export const TRIBUNAL_LOCAL_DIR = '.tribunal';
 export const AgentNameSchema = z.enum(['claude', 'codex']);
 export type AgentName = z.infer<typeof AgentNameSchema>;
 
+export const ModeSchema = z.enum(['approval', 'auto']);
+export type Mode = z.infer<typeof ModeSchema>;
+
 export const ConfigSchema = z.object({
   worker: AgentNameSchema,
   observer: AgentNameSchema,
+  mode: ModeSchema.default('approval'),
 });
 export type Config = z.infer<typeof ConfigSchema>;
 

@@ -6,6 +6,7 @@ import { randomUUID } from 'node:crypto';
 import {
   AgentNameSchema,
   ConfigSchema,
+  ModeSchema,
   TRIBUNAL_LOCAL_DIR,
   configPath,
   loadConfig,
@@ -47,16 +48,43 @@ describe('config module', () => {
     });
   });
 
+  describe('ModeSchema', () => {
+    it('accepts approval', () => {
+      expect(ModeSchema.parse('approval')).toBe('approval');
+    });
+
+    it('accepts auto', () => {
+      expect(ModeSchema.parse('auto')).toBe('auto');
+    });
+
+    it('rejects unknown mode', () => {
+      expect(() => ModeSchema.parse('manual')).toThrow();
+    });
+  });
+
   describe('ConfigSchema', () => {
     it('accepts valid worker/observer pair', () => {
       expect(ConfigSchema.parse({ worker: 'claude', observer: 'codex' })).toEqual({
         worker: 'claude',
         observer: 'codex',
+        mode: 'approval',
       });
     });
 
     it('rejects missing fields', () => {
       expect(() => ConfigSchema.parse({ worker: 'claude' })).toThrow();
+    });
+
+    it('old config without mode field parses and defaults mode to approval', () => {
+      const oldConfig = { worker: 'claude', observer: 'codex' };
+      const parsed = ConfigSchema.parse(oldConfig);
+      expect(parsed.mode).toBe('approval');
+    });
+
+    it('round-trip with mode auto', () => {
+      const config = { worker: 'claude', observer: 'codex', mode: 'auto' } as const;
+      const parsed = ConfigSchema.parse(config);
+      expect(parsed).toEqual({ worker: 'claude', observer: 'codex', mode: 'auto' });
     });
   });
 
@@ -74,14 +102,14 @@ describe('config module', () => {
 
   describe('saveConfig / loadConfig round-trip', () => {
     it('saves then loads back the exact config', async () => {
-      const config = { worker: 'claude' as const, observer: 'codex' as const };
+      const config = { worker: 'claude' as const, observer: 'codex' as const, mode: 'approval' as const };
       await saveConfig(tmpDir, config);
       const loaded = await loadConfig(tmpDir);
       expect(loaded).toEqual(config);
     });
 
     it('writes pretty-printed JSON', async () => {
-      await saveConfig(tmpDir, { worker: 'codex', observer: 'claude' });
+      await saveConfig(tmpDir, { worker: 'codex', observer: 'claude', mode: 'approval' });
       const raw = await fs.readFile(configPath(tmpDir), 'utf8');
       // Pretty JSON contains newlines and spaces
       expect(raw).toContain('\n');

@@ -7,6 +7,7 @@ import { makeProgram, type RunFn, type AskFn, type StartWatchFn, type LaunchChat
 import type { RunOptions, RunOutcome } from '../src/conductor.js';
 import { configPath, loadConfig } from '../src/config.js';
 import { intentPath } from '../src/intent.js';
+import { TRIBUNAL_BLOCK_BEGIN, TRIBUNAL_BLOCK_END } from '../src/onboard.js';
 
 function makeTmpDir(): Promise<string> {
   const dir = path.join(os.tmpdir(), `tribunal-cli-test-${randomUUID().slice(0, 8)}`);
@@ -115,12 +116,12 @@ describe('cli', () => {
       const spy = vi.spyOn(console, 'log').mockImplementation((msg: string) => { logs.push(msg); });
       try {
         const program = makeProgram(undefined, noAsk);
-        await program.parseAsync(['node', 'tribunal', 'init', '--repo', tmpDir, '--worker', 'codex', '--observer', 'claude']);
+        await program.parseAsync(['node', 'tribunal', 'init', '--repo', tmpDir, '--worker', 'codex', '--observer', 'claude', '--mode', 'approval']);
       } finally {
         spy.mockRestore();
       }
       const config = await loadConfig(tmpDir);
-      expect(config).toEqual({ worker: 'codex', observer: 'claude' });
+      expect(config).toEqual({ worker: 'codex', observer: 'claude', mode: 'approval' });
       // gitignore should be updated
       const gitignore = await fs.readFile(path.join(tmpDir, '.gitignore'), 'utf8');
       expect(gitignore).toContain('.tribunal/');
@@ -135,7 +136,7 @@ describe('cli', () => {
       const spy = vi.spyOn(console, 'log').mockImplementation((msg: string) => { logs.push(msg); });
       try {
         const program = makeProgram(undefined, noAsk);
-        await program.parseAsync(['node', 'tribunal', 'init', '--repo', tmpDir, '--worker', 'claude', '--observer', 'codex']);
+        await program.parseAsync(['node', 'tribunal', 'init', '--repo', tmpDir, '--worker', 'claude', '--observer', 'codex', '--mode', 'approval']);
       } finally {
         spy.mockRestore();
       }
@@ -159,8 +160,8 @@ describe('cli', () => {
         spy.mockRestore();
       }
       const config = await loadConfig(tmpDir);
-      expect(config).toEqual({ worker: 'claude', observer: 'codex' });
-      expect(answers).toHaveLength(2); // prompted for both
+      expect(config).toEqual({ worker: 'claude', observer: 'codex', mode: 'approval' });
+      expect(answers).toHaveLength(3); // prompted for worker, observer, and mode
     });
 
     it('prints same vendor warning when worker and observer are the same', async () => {
@@ -168,11 +169,13 @@ describe('cli', () => {
       const noAsk: AskFn = async () => { throw new Error('should not be called'); };
       const warnings: string[] = [];
       const spy = vi.spyOn(console, 'warn').mockImplementation((msg: string) => { warnings.push(msg); });
+      const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
       try {
         const program = makeProgram(undefined, noAsk);
-        await program.parseAsync(['node', 'tribunal', 'init', '--repo', tmpDir, '--worker', 'claude', '--observer', 'claude']);
+        await program.parseAsync(['node', 'tribunal', 'init', '--repo', tmpDir, '--worker', 'claude', '--observer', 'claude', '--mode', 'approval']);
       } finally {
         spy.mockRestore();
+        logSpy.mockRestore();
       }
       expect(warnings.join('\n')).toMatch(/same vendor/i);
     });
@@ -185,6 +188,70 @@ describe('cli', () => {
       await expect(
         program.parseAsync(['node', 'tribunal', 'init', '--repo', tmpDir]),
       ).rejects.toThrow(/invalid|choice/i);
+    });
+
+    it('saves mode auto when --mode auto flag is provided', async () => {
+      tmpDir = await makeTmpDir();
+      const noAsk: AskFn = async () => { throw new Error('ask should not be called when flags provided'); };
+      const spy = vi.spyOn(console, 'log').mockImplementation(() => {});
+      try {
+        const program = makeProgram(undefined, noAsk);
+        await program.parseAsync(['node', 'tribunal', 'init', '--repo', tmpDir, '--worker', 'claude', '--observer', 'codex', '--mode', 'auto']);
+      } finally {
+        spy.mockRestore();
+      }
+      const config = await loadConfig(tmpDir);
+      expect(config?.mode).toBe('auto');
+    });
+
+    it('saves mode approval (default) when --mode flag is absent and ask returns empty string', async () => {
+      tmpDir = await makeTmpDir();
+      // ask returns '' for all three prompts (worker, observer, mode)
+      const fakeAsk: AskFn = async () => '';
+      const spy = vi.spyOn(console, 'log').mockImplementation(() => {});
+      try {
+        const program = makeProgram(undefined, fakeAsk);
+        await program.parseAsync(['node', 'tribunal', 'init', '--repo', tmpDir]);
+      } finally {
+        spy.mockRestore();
+      }
+      const config = await loadConfig(tmpDir);
+      expect(config?.mode).toBe('approval');
+    });
+
+    it('writes CLAUDE.md and AGENTS.md with tribunal block after init', async () => {
+      tmpDir = await makeTmpDir();
+      const noAsk: AskFn = async () => { throw new Error('should not be called'); };
+      const spy = vi.spyOn(console, 'log').mockImplementation(() => {});
+      try {
+        const program = makeProgram(undefined, noAsk);
+        await program.parseAsync(['node', 'tribunal', 'init', '--repo', tmpDir, '--worker', 'claude', '--observer', 'codex', '--mode', 'approval']);
+      } finally {
+        spy.mockRestore();
+      }
+      const claudeMd = await fs.readFile(path.join(tmpDir, 'CLAUDE.md'), 'utf8');
+      const agentsMd = await fs.readFile(path.join(tmpDir, 'AGENTS.md'), 'utf8');
+      expect(claudeMd).toContain(TRIBUNAL_BLOCK_BEGIN);
+      expect(claudeMd).toContain(TRIBUNAL_BLOCK_END);
+      expect(agentsMd).toContain(TRIBUNAL_BLOCK_BEGIN);
+      expect(agentsMd).toContain(TRIBUNAL_BLOCK_END);
+    });
+
+    it('creates .claude/settings.json with capture-intent hook after init', async () => {
+      tmpDir = await makeTmpDir();
+      const noAsk: AskFn = async () => { throw new Error('should not be called'); };
+      const spy = vi.spyOn(console, 'log').mockImplementation(() => {});
+      try {
+        const program = makeProgram(undefined, noAsk);
+        await program.parseAsync(['node', 'tribunal', 'init', '--repo', tmpDir, '--worker', 'claude', '--observer', 'codex', '--mode', 'approval']);
+      } finally {
+        spy.mockRestore();
+      }
+      const settingsPath = path.join(tmpDir, '.claude', 'settings.json');
+      const raw = await fs.readFile(settingsPath, 'utf8');
+      const json = JSON.parse(raw);
+      const commandStr = JSON.stringify(json);
+      expect(commandStr).toContain('capture-intent');
     });
   });
 

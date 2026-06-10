@@ -8,12 +8,15 @@ import { makeConsoleUi } from './ui.js';
 import type { AgentAdapter } from './types.js';
 import {
   AgentNameSchema,
+  ModeSchema,
   type AgentName,
+  type Mode,
   configPath,
   saveConfig,
   ensureTribunalIgnored,
   loadConfig,
 } from './config.js';
+import { ensureAgentInstructions, ensurePromptHook } from './onboard.js';
 import { loadState, saveState, currentHead } from './state.js';
 import { watchCommits } from './watcher.js';
 import { verifyDelta } from './conductor.js';
@@ -94,6 +97,25 @@ async function promptAgent(
   throw new Error('unreachable');
 }
 
+async function promptMode(
+  defaultValue: Mode,
+  ask: AskFn,
+): Promise<Mode> {
+  const choices = ['approval', 'auto'];
+  const prompt = `mode (${choices.join('|')}) [${defaultValue}]: `;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const raw = await ask(prompt, defaultValue);
+    const answer = raw.trim() === '' ? defaultValue : raw.trim();
+    const result = ModeSchema.safeParse(answer);
+    if (result.success) return result.data;
+    if (attempt === 2) {
+      throw new Error(`invalid choice '${answer}' for mode — must be one of ${choices.join(', ')}`);
+    }
+    console.log(`  invalid choice '${answer}' — please enter ${choices.join(' or ')}`);
+  }
+  throw new Error('unreachable');
+}
+
 export function makeProgram(
   runImpl: RunFn = defaultRun,
   ask: AskFn = makeDefaultAsk(),
@@ -143,7 +165,8 @@ export function makeProgram(
     .option('--repo <dir>', 'target repo directory', process.cwd())
     .addOption(new Option('--worker <agent>', 'agent that implements changes').choices(['claude', 'codex']))
     .addOption(new Option('--observer <agent>', 'agent that verifies changes').choices(['claude', 'codex']))
-    .action(async (options: { repo: string; worker?: string; observer?: string }) => {
+    .addOption(new Option('--mode <mode>', 'autonomy mode').choices(['approval', 'auto']))
+    .action(async (options: { repo: string; worker?: string; observer?: string; mode?: string }) => {
       const repoDir = options.repo;
 
       // Resolve worker: flag → prompt
@@ -156,6 +179,11 @@ export function makeProgram(
         ? AgentNameSchema.parse(options.observer)
         : await promptAgent('observer', 'codex', ask);
 
+      // Resolve mode: flag → prompt
+      const mode: Mode = options.mode
+        ? ModeSchema.parse(options.mode)
+        : await promptMode('approval', ask);
+
       // Independence check
       if (worker !== observer) {
         console.log(`✅ worker=${worker} observer=${observer} — independent vendors`);
@@ -163,11 +191,29 @@ export function makeProgram(
         console.warn(`⚠️  worker and observer are the same vendor — independence is zero; this gate is weak`);
       }
 
-      await saveConfig(repoDir, { worker, observer });
+      await saveConfig(repoDir, { worker, observer, mode });
 
       const modified = await ensureTribunalIgnored(repoDir);
       if (modified) {
         console.log('added .tribunal/ to .gitignore');
+      }
+
+      const instructionsChanged = await ensureAgentInstructions(repoDir);
+      if (instructionsChanged) {
+        console.log('added tribunal block to CLAUDE.md + AGENTS.md');
+      }
+
+      // tribunalBin: derive from the currently-running process (same as chat command)
+      const tribunalBin = `${shq(process.execPath)} ${shq(process.argv[1] ?? '')}`;
+      const hookResult = await ensurePromptHook(repoDir, tribunalBin);
+      if (hookResult === 'added') {
+        console.log('registered prompt-capture hook in .claude/settings.json');
+      } else if (hookResult === 'unreadable') {
+        const command = `${tribunalBin} capture-intent --repo ${shq(repoDir)}`;
+        console.warn(
+          `⚠️  .claude/settings.json contains invalid JSON — could not register the prompt-capture hook automatically.\n` +
+          `   Add it manually: ${command}`,
+        );
       }
 
       console.log(`config saved to ${configPath(repoDir)}`);
