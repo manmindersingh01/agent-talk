@@ -450,8 +450,8 @@ describe('startWatch — intent capture + approval gate', () => {
     await invokeHandler(HEAD_SHA);
 
     expect(verifyDelta).not.toHaveBeenCalled();
-    // saveState NOT called (baseline + cursor unchanged)
-    expect(saveState).not.toHaveBeenCalledWith('/repo', expect.objectContaining({ baselineRef: HEAD_SHA }));
+    // saveState NOT called at all on the skip path (baseline + cursor unchanged)
+    expect(saveState).not.toHaveBeenCalled();
 
     const skipLine = outLines.find((l) => l.includes('skipped'));
     expect(skipLine).toBeDefined();

@@ -130,7 +130,7 @@ export async function startWatch(repoDir: string, deps: WatchDeps): Promise<Watc
       } else if (answer.trim() === '') {
         // Empty = accept
         intentConfirmed = true;
-      } else if (answer.trim() === 's') {
+      } else if (answer.trim().toLowerCase() === 's') {
         // Skip this gate entirely
         out(`▸ gate skipped by user — baseline and intent cursor unchanged`);
         await appendHistory(repoDir, {
@@ -144,11 +144,11 @@ export async function startWatch(repoDir: string, deps: WatchDeps): Promise<Watc
         });
         return;
       } else {
-        // User provided replacement intent
+        // User provided replacement intent. promptCount stays = entries consumed
+        // (the cursor advances past them on PASS), so the report stays truthful.
         const overrideGoal = answer.trim();
         contract = { goal: overrideGoal, acceptanceCriteria: [overrideGoal] };
         intentSource = 'user-override';
-        promptCount = 0;
         intentConfirmed = true;
       }
     }
