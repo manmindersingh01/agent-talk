@@ -7,6 +7,7 @@ Local cross-vendor adversarial verification gate. This is sub-plan #1: the end-t
 ```bash
 npm install
 npm run build
+npm link  # or: node dist/bin.js to get the `tribunal` command on PATH
 ```
 
 ## Unit tests (no API tokens)
@@ -59,6 +60,48 @@ node dist/bin.js run "..." --repo /tmp/demo --primary codex --adversary claude
 
 Same vendor on both sides is allowed but warns: independence is zero (the full
 model-family diversity guard is a later sub-plan).
+
+## Watch mode — verify every commit while you chat
+
+Chat in real Claude Code (or Codex) exactly as normal; `tribunal watch` runs alongside and has the OTHER vendor verify every commit's delta against the last verified checkpoint. No rebuilt chat UI.
+
+### Setup + run
+
+```bash
+# one-time, in your repo
+tribunal init                 # pick worker + observer (or --worker claude --observer codex)
+
+# option A: one command (needs tmux: brew install tmux)
+tribunal chat                 # left pane: your worker chat | right pane: the watch feed
+
+# option B: two terminals
+claude                        # terminal 1 — chat as usual
+tribunal watch                # terminal 2 — verifies each commit
+```
+
+### Split-pane sketch
+
+```
+┌─────────────────────────────┬─────────────────────────────┐
+│  Your Worker Chat           │  Tribunal Watch Feed        │
+│                             │                             │
+│  You: build a todo app      │ [0s] ▸ commit 2a5f3 detect │
+│  > claude writes code…      │ [2s] ▸ codex verifying…    │
+│  > file: app.js created     │ [5s] ▸ verdict: PASS ✅    │
+│                             │ [5s] ▸ report:             │
+│  You: add dark mode         │       - renders correctly   │
+│  > claude updating…         │       - no console errors   │
+│                             │ [5s] ▸ baseline advanced   │
+│                             │ [6s] ▸ commit 8b1d7 detect │
+└─────────────────────────────┴─────────────────────────────┘
+```
+
+Behavior:
+- Empty deltas auto-advance (no-op commits skip verification)
+- `OBJECTION` keeps the baseline; delta accumulates until resolved
+- Every case appends to `.tribunal/history.jsonl`
+- Agent runs have a 10-minute hard timeout
+- Advisory-only — nothing blocks your work
 
 ## Scope
 
