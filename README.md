@@ -111,9 +111,13 @@ Before each gate, a Tier-1 compiler (one cheap headless call to your worker's CL
 
 #### The spec is a living document — blessed by the gate, not by the worker
 
-The worker maintains `spec.md` itself — the CLAUDE.md block written by `tribunal init` instructs it to create the spec from your first instruction and update it in the same commit whenever direction changes. Every spec change is gated work: it's verified against YOUR captured prompts, and **on PASS it is blessed automatically** as standing intent. A spec changed with no captured user intent behind it is never blessed — the report warns instead. Trust comes from the independent verifier, not from the worker.
+The worker maintains spec files — the CLAUDE.md block written by `tribunal init` instructs it to create and update specs in the same commit whenever direction changes. Specs can live anywhere: `tribunal init` ships glob patterns (default: `spec.md`, `specs/**/*.md`, `docs/**/specs/**/*.md`, `docs/**/plans/**/*.md`), customizable with `--spec-patterns 'a/**/*.md,b.md'`. Init scans the repo, shows what it found, and offers to bless the existing spec files.
 
-`tribunal init` offers to bless a pre-existing spec; `tribunal approve <file>` remains as a manual escape hatch only.
+Every spec change is gated work: it's verified against YOUR captured prompts, and **on PASS it is blessed automatically** as standing intent. Each changed file matching the patterns is blessed individually (stored under `.tribunal/blessed/`, mirrored paths); the standing intent fed to the contract compiler is the combination of all blessed files (size-capped). A spec changed with no captured user intent behind it is never blessed — the report warns instead.
+
+Doc-like files (spec/plan-named) changed OUTSIDE the configured locations are flagged in the watch feed — visible drift, never silently tracked. The locations are ratified by YOU at init; the worker is told them via the CLAUDE.md block. The worker can never promote its own files to standing intent.
+
+Trust comes from the independent verifier, not from the worker. `tribunal init` offers to bless pre-existing specs; `tribunal approve <file>` remains as a manual escape hatch only.
 
 ### Autonomy modes
 
