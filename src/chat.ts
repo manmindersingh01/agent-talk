@@ -67,7 +67,9 @@ export async function launchChat(
   //    nested client with confusing terminal state; `split-window` in a brand-new
   //    session context is also problematic.  v1 keeps it simple: print commands.
   if (insideTmux() || !(await hasTmux())) {
-    out("tmux not found — run these in two terminals:");
+    out(insideTmux()
+      ? 'already inside tmux — run these in two panes/terminals:'
+      : 'tmux not found — run these in two terminals:');
     out(`  1) cd ${repoDir} && ${workerCmd}`);
     out(`  2) ${tribunalBin} watch --repo ${repoDir}`);
     return;
@@ -79,15 +81,6 @@ export async function launchChat(
   //      [left]  worker agent interactive session (selected so user lands here)
   //      [right] tribunal watch (read-only tail of verification output)
   //
-  //    remain-on-exit decision:
-  //    We set `remain-on-exit on` globally for the session so the worker pane
-  //    does not vanish the instant the user's CLI exits (e.g. they /quit claude).
-  //    This is simpler and more robust than a `read -p` wrapper because:
-  //      - `read -p` inside tmux argv quoting is brittle across shells.
-  //      - remain-on-exit works even when the shell is not bash.
-  //      - The user can still kill the pane manually with `prefix + x`.
-  //    Unit tests assert the `set-option` token appears before the worker cmd.
-
   // Short random suffix avoids session-name collisions when called multiple times.
   const sessionName = 'tribunal-' + crypto.randomUUID().slice(0, 6);
 
