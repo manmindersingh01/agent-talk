@@ -1,44 +1,46 @@
-# Tribunal — Sub-plan #3a: Intent capture + commit discipline (de-taint the contract)
+# Tribunal — Sub-plan #3a: Intent capture + commit discipline + autonomy dial
 
 > **For agentic workers:** REQUIRED SUB-SKILL: superpowers:subagent-driven-development.
 
-**Problem:** Watch-mode contracts compile from commit subjects — written by the worker. The worker grades its own homework: an honest message about wrong code passes. And the user must manually tell the worker to commit per unit of work.
+**Problem:** Watch-mode contracts compile from commit subjects — written by the worker, who thereby grades its own homework. The user also has to manually instruct the worker to commit per unit of work. And the spec's autonomy dial (§21) has no implementation.
 
-**Fix (spec §20 intent + §19 onboarding):**
-1. Intent = the USER's prompts, captured at source via a Claude Code `UserPromptSubmit` hook → `.tribunal/intent.jsonl`. The worker cannot influence this log. Chat/reasoning still never stored.
-2. Commit discipline = a marked block `tribunal init` writes into the target repo's `CLAUDE.md` + `AGENTS.md`: commit each reviewable unit immediately; message describes what was asked.
-3. Watch compiles the contract from intent entries newer than the last consumed cursor; commit subjects remain a labeled FALLBACK (no hook / codex worker / empty log).
+**Fix (spec §20 lifecycle step 1 + §19 onboarding + §21 dial), as approved 2026-06-10:**
+1. Intent = the USER's prompts, captured at source via a Claude Code `UserPromptSubmit` hook → `.tribunal/intent.jsonl`. This implements lifecycle step 1 ("You ask → store the intent"). Worker reasoning/messages still never stored (independence).
+2. Commit discipline = marked block in target repo's `CLAUDE.md` + `AGENTS.md`: commit each reviewable unit immediately; message describes what was asked.
+3. Watch compiles the contract from intent entries newer than the consumed cursor; commit subjects = labeled FALLBACK.
+4. Autonomy dial: `config.mode: 'approval' (default) | 'auto'`. Approval = ONE commit-time prompt in the watch pane (Enter accept / type replacement intent / `s` skip this gate), 60s timeout → proceed with best guess stamped `intent_confirmed: false`. Auto = today's behavior. Both modes: objections always surface; baseline never advances past objected work.
 
-**Out of scope (still sub-plan #3 proper):** LLM Tier-1 distillation of the running summary (criteria/assumptions/unresolved), prompt-relevance filtering, codex-side prompt capture.
+**Out of scope:** LLM Tier-1 distillation (criteria/assumptions/unresolved), prompt-relevance filtering, remembered answers, codex-side prompt capture, Manual mode.
 
 ---
 
 ## Task 1: Intent log (`src/intent.ts` + `tribunal capture-intent`)
 
-- `src/intent.ts`: `intentPath(repoDir)` → `.tribunal/intent.jsonl`; `appendIntent(repoDir, {at, prompt})` (O_APPEND, mirrors history.ts); `loadIntentSince(repoDir, sinceIso | null): Promise<IntentEntry[]>` — parse JSONL, skip corrupt lines, filter `at > sinceIso` (all when null). Zod schema for entries.
-- CLI `capture-intent [--repo <dir>]` (hidden plumbing command — `.command('capture-intent', { hidden: true })`): reads the hook's JSON payload from **stdin**, extracts `prompt` (string), appends `{at: new Date().toISOString(), prompt}`. MUST be failure-proof: any error (bad JSON, missing field, fs error) → exit 0 silently (a hook must never break the user's chat). Empty/whitespace prompt → skip, exit 0.
-- Tests: append/load round-trip; sinceIso filter; corrupt-line skip; CLI command via makeProgram with stdin injection (injectable reader, same pattern as AskFn) — valid payload appends, garbage exits cleanly without write.
+- `intentPath(repoDir)` → `.tribunal/intent.jsonl`; `appendIntent(repoDir, entry)`; `loadIntentSince(repoDir, sinceIso | null)` — parse JSONL, zod-validate per line, skip corrupt lines, filter `at > sinceIso`.
+- CLI `capture-intent --repo <dir>` (hidden): reads hook JSON from stdin (injectable reader following the AskFn pattern), extracts `prompt`, appends `{at, prompt}`. Failure-proof: ANY error or empty prompt → exit 0 silently, no write (a hook must never break the user's chat).
+- Tests: round-trip, since-filter, corrupt-line skip, CLI happy/garbage/empty-prompt paths.
 
-## Task 2: Onboarding writers in `tribunal init`
+## Task 2: Onboarding writers + mode in `tribunal init`
 
+- Config schema gains `mode: z.enum(['approval','auto']).default('approval')` (old config files stay valid).
+- `init` gains `--mode <approval|auto>` flag + third interactive prompt (default approval).
 - `src/onboard.ts`:
-  - `ensureAgentInstructions(repoDir): Promise<boolean>` — upsert a marked block (`<!-- tribunal:begin -->` … `<!-- tribunal:end -->`) into BOTH `CLAUDE.md` and `AGENTS.md` (create files if missing; replace existing marked block idempotently; never touch content outside markers). Block text: Tribunal gate notice + (1) commit each discrete reviewable unit immediately, don't batch unrelated changes; (2) commit message = what the user asked for, not implementation detail; (3) never amend/squash already-verified commits.
-  - `ensurePromptHook(repoDir, tribunalBin): Promise<boolean>` — merge into `<repoDir>/.claude/settings.json`: `hooks.UserPromptSubmit[].hooks[]` entry `{type:'command', command:'<tribunalBin> capture-intent --repo <repoDir>'}` (bin + repoDir shell-quoted via shq). MUST deep-merge: preserve unrelated settings/hooks; idempotent (detect by command substring 'capture-intent'); malformed existing JSON → leave file untouched, return false + caller warns (never destroy user settings).
-- `tribunal init` calls both after saveConfig; prints what it wrote. `tribunal init` derives tribunalBin the same pre-quoted way as `chat`.
-- Tests: fresh repo (files created, block present); existing CLAUDE.md content preserved around block; re-run idempotent; marked block updated in place when text changes; settings deep-merge with pre-existing unrelated hooks; malformed settings.json untouched+warned.
+  - `ensureAgentInstructions(repoDir)` — upsert `<!-- tribunal:begin/end -->` marked block into BOTH `CLAUDE.md` and `AGENTS.md`; create-if-missing, replace-in-place, never touch outside markers.
+  - `ensurePromptHook(repoDir, tribunalBin)` — deep-merge `hooks.UserPromptSubmit` entry (`<bin> capture-intent --repo <quoted dir>`) into `.claude/settings.json`; idempotent (detect 'capture-intent'); malformed existing JSON → leave untouched, return false, init warns.
+- Tests: fresh/existing/idempotent/marker-update for instructions; deep-merge preserving unrelated hooks; malformed-settings safety; mode flag + prompt + default.
 
-## Task 3: Contract-from-intent in watch
+## Task 3: Contract-from-intent + approval prompt in watch
 
-- `state.json` gains optional `intentCursor?: string` (ISO timestamp of the newest intent entry consumed). Schema updated (backward compatible — old state files still parse).
-- `src/watch.ts`: before verifyDelta, `entries = loadIntentSince(repoDir, state.intentCursor ?? null)`.
-  - entries non-empty → contract: goal = entries' prompts joined '; ' (clip at ~500 chars), acceptanceCriteria = one per prompt; intentSource = 'user-prompts'.
-  - empty → fallback to current commit-subject behavior; intentSource = 'commit-messages (fallback)'.
-- `verifyDelta` gains optional `contract?: Contract` — when provided, skips its internal commit-subject compilation (keeps emitting 'contract-compiled' with the goal). run() unaffected.
-- Cursor semantics: on PASS (and empty-delta auto-advance), set `intentCursor` to the newest consumed entry's `at` alongside baseline advance. On OBJECTION/error: cursor unchanged (intent accumulates with the delta).
-- Report block gains `intent    : user-prompts (2 prompts)` / `commit-messages (fallback)` line; history records include intentSource + prompts count.
-- Tests: fake deps — prompts-present path (contract from prompts, cursor advanced on PASS), fallback path, OBJECTION keeps cursor, old state without cursor loads fine.
+- `state.json` gains optional `intentCursor?: string` (ISO of newest consumed entry). Backward compatible.
+- `watch.ts` per commit:
+  1. `entries = loadIntentSince(repoDir, cursor)`; non-empty → draft contract (goal = prompts joined '; ' clipped ~500, criteria = one per prompt, source 'user-prompts'); empty → commit-subject fallback (source 'commit-messages (fallback)').
+  2. mode 'approval' → `ask` via injectable `askWithTimeout(question, ms): Promise<string|null>` (null = timeout; default impl readline+race, 60s): Enter='' accept; 's' → skip gate entirely (out line; nothing verified; cursor+baseline unchanged); other text → replace goal/criteria with it (confirmed); timeout → proceed, `intentConfirmed = false`.
+  3. verifyDelta gains optional `contract?: Contract` (skips internal compilation; still emits contract-compiled). run() unaffected.
+  4. PASS/empty-delta advance → also set intentCursor to newest consumed entry. OBJECTION/error/skip → cursor unchanged.
+  5. Report gains `intent    : user-prompts (N) [unconfirmed]` line; history records gain intentSource, promptCount, intentConfirmed.
+- Tests (fake deps): prompts path + cursor advance on PASS; fallback path; approval accept/replace/skip/timeout; auto mode never asks; OBJECTION keeps cursor; old state loads.
 
-## Task 4: README + live end-to-end smoke
+## Task 4: README + live e2e smoke + merge
 
-- README: new "How Tribunal knows what you asked for" subsection (hook capture, CLAUDE.md discipline block, fallback rule); update report example.
-- Live smoke (controller): demo repo → init (verify CLAUDE.md/AGENTS.md/settings.json written) → simulate hook (`echo '{"prompt":"add a sum function"}' | tribunal capture-intent --repo …`) → commit code that does subtraction with an HONEST commit message ("add subtract function") → observer must OBJECT against the USER intent (sum), proving the de-taint. Then a matching commit → PASS, cursor + baseline advance.
+- README: "How Tribunal knows what you asked for" + dial section; updated report sample.
+- Live smoke (controller): init (verify CLAUDE.md/AGENTS.md/settings.json/mode) → simulate hook capture → auto mode: commit code that contradicts the CAPTURED PROMPT but carries an HONEST commit message → observer must OBJECT against the prompt (the de-taint proof) → matching fix commit → PASS, cursor+baseline advance. Approval mode: scripted askWithTimeout exercised in unit tests; live approval prompt sanity-checked manually if feasible non-interactively (timeout path).
