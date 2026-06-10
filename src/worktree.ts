@@ -59,7 +59,9 @@ export async function captureDiff(worktreeDir: string): Promise<Diff> {
  */
 export async function changedFiles(repoDir: string, baseRef: string, headRef: string): Promise<string[]> {
   // Safe: execa uses argv[], not a shell; git rejects 'sha..--flag' as an invalid revision.
-  const { stdout } = await git(repoDir, ['diff', '--name-only', `${baseRef}..${headRef}`]);
+  // -c core.quotepath=false: emit raw UTF-8 paths instead of C-quoted escapes,
+  // so unicode-named spec files match patterns instead of being silently missed.
+  const { stdout } = await git(repoDir, ['-c', 'core.quotepath=false', 'diff', '--name-only', `${baseRef}..${headRef}`]);
   return stdout.split('\n').filter((l) => l.length > 0);
 }
 
@@ -74,7 +76,7 @@ export async function changedFiles(repoDir: string, baseRef: string, headRef: st
  */
 export async function trackedFiles(repoDir: string): Promise<string[]> {
   try {
-    const { stdout } = await git(repoDir, ['ls-files']);
+    const { stdout } = await git(repoDir, ['-c', 'core.quotepath=false', 'ls-files']);
     return stdout.split('\n').filter((l) => l.length > 0);
   } catch {
     // Not a git repo, git unavailable, or other error — treat as empty list

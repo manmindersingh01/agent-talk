@@ -40,6 +40,8 @@ describe('specmatch module', () => {
 
     it('matches file under specs/**/*.md', () => {
       expect(isSpecFile(DEFAULT_SPEC_PATTERNS, 'specs/a/b.md')).toBe(true);
+      // ** matches ZERO directories too — pin the picomatch quirk explicitly
+      expect(isSpecFile(DEFAULT_SPEC_PATTERNS, 'specs/a.md')).toBe(true);
     });
 
     it('matches deeply nested specs/**/*.md', () => {

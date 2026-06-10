@@ -21,7 +21,7 @@ import {
 import { ensureAgentInstructions, ensurePromptHook } from './onboard.js';
 import { trackedFiles, changedFiles, fileAtRef } from './worktree.js';
 import { matchSpecFiles, DEFAULT_SPEC_PATTERNS } from './specmatch.js';
-import { saveBlessedFile, loadStandingIntent, saveBlessed, loadBlessed } from './blessed.js';
+import { saveBlessedFile, loadStandingIntent, saveBlessed } from './blessed.js';
 import { loadState, saveState, currentHead } from './state.js';
 import { watchCommits } from './watcher.js';
 import { verifyDelta } from './conductor.js';
@@ -226,9 +226,15 @@ export function makeProgram(
         : await promptMode('approval', ask);
 
       // Resolve spec patterns: flag → defaults
-      const specPatterns: string[] = options.specPatterns
+      const parsedPatterns = options.specPatterns
         ? options.specPatterns.split(',').map((p) => p.trim()).filter((p) => p.length > 0)
         : DEFAULT_SPEC_PATTERNS;
+      // Guard: '--spec-patterns ,' would persist an empty array that bricks `watch`
+      // at config-load time with an opaque schema error.
+      if (parsedPatterns.length === 0) {
+        throw new Error('--spec-patterns produced no patterns — provide at least one glob (e.g. "specs/**/*.md")');
+      }
+      const specPatterns: string[] = parsedPatterns;
 
       // Independence check
       if (worker !== observer) {
