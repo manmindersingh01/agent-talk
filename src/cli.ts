@@ -25,7 +25,8 @@ import { startWatch } from './watch.js';
 import type { WatchDeps } from './watch.js';
 import { launchChat, makeRealChatDeps, shq } from './chat.js';
 import type { ChatDeps } from './chat.js';
-import { appendIntent } from './intent.js';
+import { appendIntent, loadIntentSince } from './intent.js';
+import { APPROVAL_TIMEOUT_MS } from './watch.js';
 
 export type RunFn = (opts: RunOptions) => Promise<RunOutcome>;
 export type StartWatchFn = typeof startWatch;
@@ -72,6 +73,37 @@ function makeDefaultReadStdin(): ReadStdinFn {
       chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
     }
     return Buffer.concat(chunks).toString('utf8');
+  };
+}
+
+/**
+ * Default askWithTimeout for the watch command: readline question raced against a timer.
+ * On timeout, closes the readline interface so the dangling question doesn't eat a keystroke.
+ * Handles the Node.js behavior where rl.question rejects when rl is closed mid-question.
+ */
+function makeDefaultAskWithTimeout(): (question: string, timeoutMs: number) => Promise<string | null> {
+  return (question: string, timeoutMs: number): Promise<string | null> => {
+    return new Promise<string | null>((resolve) => {
+      const rl = createInterface({ input: process.stdin, output: process.stdout });
+
+      let settled = false;
+      let timer: ReturnType<typeof setTimeout> | null = null;
+
+      const settle = (value: string | null) => {
+        if (settled) return;
+        settled = true;
+        if (timer !== null) clearTimeout(timer);
+        try { rl.close(); } catch { /* ignore */ }
+        resolve(value);
+      };
+
+      rl.question(question).then(
+        (answer) => settle(answer),
+        () => settle(null), // rl closed mid-question (timeout path)
+      );
+
+      timer = setTimeout(() => settle(null), timeoutMs);
+    });
   };
 }
 
@@ -242,6 +274,8 @@ export function makeProgram(
         ui,
         out: (s: string) => console.log(s),
         appendHistory: appendHistoryLine,
+        loadIntentSince,
+        askWithTimeout: makeDefaultAskWithTimeout(),
       };
 
       const watcher = await startWatchImpl(repoDir, deps);

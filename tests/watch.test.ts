@@ -1,20 +1,36 @@
 import { describe, it, expect, vi } from 'vitest';
 import type { WatchDeps } from '../src/watch.js';
-import { startWatch } from '../src/watch.js';
+import { startWatch, APPROVAL_TIMEOUT_MS } from '../src/watch.js';
 import type { Config } from '../src/config.js';
 import type { State } from '../src/state.js';
 import type { VerifyDeltaOutcome } from '../src/conductor.js';
 import type { Watcher } from '../src/watcher.js';
 import type { Ui } from '../src/ui.js';
 import type { AgentAdapter } from '../src/types.js';
+import type { IntentEntry } from '../src/intent.js';
 
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
 
 const FAKE_CONFIG: Config = { worker: 'claude', observer: 'codex', mode: 'approval' };
+const FAKE_CONFIG_AUTO: Config = { worker: 'claude', observer: 'codex', mode: 'auto' };
 const BASE_SHA = 'aaaaaaaaaa';
 const HEAD_SHA = 'bbbbbbbbbb';
+
+const PASS_OUTCOME: VerifyDeltaOutcome = {
+  skipped: false,
+  contract: { goal: 'test goal', acceptanceCriteria: ['crit'] },
+  diff: { patch: 'diff --git a/x b/x\n+line', isEmpty: false },
+  verdict: { status: 'PASS' },
+};
+
+const OBJECTION_OUTCOME: VerifyDeltaOutcome = {
+  skipped: false,
+  contract: { goal: 'test goal', acceptanceCriteria: ['crit'] },
+  diff: { patch: 'diff --git a/x b/x\n+line', isEmpty: false },
+  verdict: { status: 'OBJECTION', objection: { class: 'real-bug', evidence: 'oops' } },
+};
 
 function shortSha(sha: string): string {
   return sha.slice(0, 7);
@@ -62,6 +78,8 @@ function makeDeps(overrides: Partial<WatchDeps> = {}): {
     ui: fakeUi,
     out: (s: string) => { outLines.push(s); },
     appendHistory: async (_repoDir: string, record: unknown) => { historyRecords.push(record); },
+    loadIntentSince: vi.fn().mockResolvedValue([]),
+    askWithTimeout: vi.fn().mockResolvedValue(''),
     ...overrides,
   };
 
@@ -267,5 +285,287 @@ describe('startWatch', () => {
     const report = outLines.join('\n');
     // diff stats appear in the report
     expect(report).toMatch(/1 file/);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Intent-capture + approval-mode tests (Task 3)
+// ---------------------------------------------------------------------------
+
+describe('startWatch — intent capture + approval gate', () => {
+  const ENTRY_A: IntentEntry = { at: '2026-06-10T10:00:00.000Z', prompt: 'add the login page' };
+  const ENTRY_B: IntentEntry = { at: '2026-06-10T10:05:00.000Z', prompt: 'make it responsive' };
+
+  it('auto mode + prompts present: contract has goal from prompts; askWithTimeout never called; PASS advances intentCursor', async () => {
+    const verifyDelta = vi.fn().mockResolvedValue(PASS_OUTCOME);
+    const askWithTimeout = vi.fn();
+    const saveState = vi.fn().mockResolvedValue(undefined);
+
+    const { deps, invokeHandler, outLines, historyRecords } = makeDeps({
+      loadConfig: async () => FAKE_CONFIG_AUTO,
+      loadState: async () => ({ baselineRef: BASE_SHA }),
+      loadIntentSince: vi.fn().mockResolvedValue([ENTRY_A, ENTRY_B]),
+      verifyDelta,
+      saveState,
+      askWithTimeout,
+    });
+
+    await startWatch('/repo', deps);
+    await invokeHandler(HEAD_SHA);
+
+    // askWithTimeout never called in auto mode
+    expect(askWithTimeout).not.toHaveBeenCalled();
+
+    // verifyDelta called with a contract compiled from prompts
+    expect(verifyDelta).toHaveBeenCalledOnce();
+    const callOpts = (verifyDelta as ReturnType<typeof vi.fn>).mock.calls[0][0];
+    expect(callOpts.contract).toBeDefined();
+    expect(callOpts.contract.goal).toContain('add the login page');
+    expect(callOpts.contract.goal).toContain('make it responsive');
+    expect(callOpts.contract.acceptanceCriteria).toContain('add the login page');
+    expect(callOpts.contract.acceptanceCriteria).toContain('make it responsive');
+
+    // PASS → intentCursor advanced to newest entry
+    expect(saveState).toHaveBeenCalledWith('/repo', {
+      baselineRef: HEAD_SHA,
+      intentCursor: ENTRY_B.at,
+    });
+
+    // report contains intent source
+    const report = outLines.join('\n');
+    expect(report).toMatch(/user-prompts.*2 prompts/);
+
+    // history contains intentSource + promptCount + intentConfirmed
+    const rec = historyRecords[0] as Record<string, unknown>;
+    expect(rec['intentSource']).toBe('user-prompts');
+    expect(rec['promptCount']).toBe(2);
+    expect(rec['intentConfirmed']).toBe(true);
+  });
+
+  it('auto mode + no prompts: verifyDelta called WITHOUT contract (undefined); report contains fallback; cursor unchanged', async () => {
+    const verifyDelta = vi.fn().mockResolvedValue(PASS_OUTCOME);
+    const saveState = vi.fn().mockResolvedValue(undefined);
+
+    const { deps, invokeHandler, outLines, historyRecords } = makeDeps({
+      loadConfig: async () => FAKE_CONFIG_AUTO,
+      loadState: async () => ({ baselineRef: BASE_SHA }),
+      loadIntentSince: vi.fn().mockResolvedValue([]),
+      verifyDelta,
+      saveState,
+    });
+
+    await startWatch('/repo', deps);
+    await invokeHandler(HEAD_SHA);
+
+    // verifyDelta called without contract
+    const callOpts = (verifyDelta as ReturnType<typeof vi.fn>).mock.calls[0][0];
+    expect(callOpts.contract).toBeUndefined();
+
+    // saveState: cursor NOT set (no entries consumed)
+    expect(saveState).toHaveBeenCalledWith('/repo', { baselineRef: HEAD_SHA });
+
+    // report mentions fallback
+    const report = outLines.join('\n');
+    expect(report).toMatch(/fallback/i);
+
+    const rec = historyRecords[0] as Record<string, unknown>;
+    expect(rec['intentSource']).toContain('fallback');
+    expect(rec['promptCount']).toBe(0);
+  });
+
+  it('approval mode + accept (empty answer ""): proceeds confirmed; no skip', async () => {
+    const verifyDelta = vi.fn().mockResolvedValue(PASS_OUTCOME);
+    const saveState = vi.fn().mockResolvedValue(undefined);
+
+    const { deps, invokeHandler, historyRecords } = makeDeps({
+      loadConfig: async () => FAKE_CONFIG,
+      loadState: async () => ({ baselineRef: BASE_SHA }),
+      loadIntentSince: vi.fn().mockResolvedValue([ENTRY_A]),
+      verifyDelta,
+      saveState,
+      askWithTimeout: vi.fn().mockResolvedValue(''),
+    });
+
+    await startWatch('/repo', deps);
+    await invokeHandler(HEAD_SHA);
+
+    expect(verifyDelta).toHaveBeenCalledOnce();
+    // cursor advanced on PASS
+    expect(saveState).toHaveBeenCalledWith('/repo', {
+      baselineRef: HEAD_SHA,
+      intentCursor: ENTRY_A.at,
+    });
+
+    const rec = historyRecords[0] as Record<string, unknown>;
+    expect(rec['intentConfirmed']).toBe(true);
+  });
+
+  it('approval mode + override text: contract.goal replaced; intentSource = user-override; cursor advances on PASS', async () => {
+    const verifyDelta = vi.fn().mockResolvedValue(PASS_OUTCOME);
+    const saveState = vi.fn().mockResolvedValue(undefined);
+
+    const { deps, invokeHandler, historyRecords } = makeDeps({
+      loadConfig: async () => FAKE_CONFIG,
+      loadState: async () => ({ baselineRef: BASE_SHA }),
+      loadIntentSince: vi.fn().mockResolvedValue([ENTRY_A, ENTRY_B]),
+      verifyDelta,
+      saveState,
+      askWithTimeout: vi.fn().mockResolvedValue('do X instead'),
+    });
+
+    await startWatch('/repo', deps);
+    await invokeHandler(HEAD_SHA);
+
+    const callOpts = (verifyDelta as ReturnType<typeof vi.fn>).mock.calls[0][0];
+    expect(callOpts.contract.goal).toBe('do X instead');
+    expect(callOpts.contract.acceptanceCriteria).toEqual(['do X instead']);
+
+    // Cursor advanced past loaded entries on PASS (user-override supersedes them)
+    expect(saveState).toHaveBeenCalledWith('/repo', {
+      baselineRef: HEAD_SHA,
+      intentCursor: ENTRY_B.at,
+    });
+
+    const rec = historyRecords[0] as Record<string, unknown>;
+    expect(rec['intentSource']).toBe('user-override');
+    expect(rec['intentConfirmed']).toBe(true);
+  });
+
+  it('approval mode + skip ("s"): verifyDelta never called; baseline+cursor unchanged; history has skippedByUser', async () => {
+    const verifyDelta = vi.fn();
+    const saveState = vi.fn().mockResolvedValue(undefined);
+    const historyRecords: unknown[] = [];
+
+    const { deps, invokeHandler, outLines } = makeDeps({
+      loadConfig: async () => FAKE_CONFIG,
+      loadState: async () => ({ baselineRef: BASE_SHA }),
+      loadIntentSince: vi.fn().mockResolvedValue([ENTRY_A]),
+      verifyDelta,
+      saveState,
+      askWithTimeout: vi.fn().mockResolvedValue('s'),
+      appendHistory: async (_repoDir: string, record: unknown) => { historyRecords.push(record); },
+    });
+
+    await startWatch('/repo', deps);
+    await invokeHandler(HEAD_SHA);
+
+    expect(verifyDelta).not.toHaveBeenCalled();
+    // saveState NOT called (baseline + cursor unchanged)
+    expect(saveState).not.toHaveBeenCalledWith('/repo', expect.objectContaining({ baselineRef: HEAD_SHA }));
+
+    const skipLine = outLines.find((l) => l.includes('skipped'));
+    expect(skipLine).toBeDefined();
+
+    expect(historyRecords).toHaveLength(1);
+    const rec = historyRecords[0] as Record<string, unknown>;
+    expect(rec['skippedByUser']).toBe(true);
+  });
+
+  it('approval mode + timeout (null): proceeds; report contains [unconfirmed]; history intentConfirmed false', async () => {
+    const verifyDelta = vi.fn().mockResolvedValue(PASS_OUTCOME);
+    const saveState = vi.fn().mockResolvedValue(undefined);
+
+    const { deps, invokeHandler, outLines, historyRecords } = makeDeps({
+      loadConfig: async () => FAKE_CONFIG,
+      loadState: async () => ({ baselineRef: BASE_SHA }),
+      loadIntentSince: vi.fn().mockResolvedValue([ENTRY_A]),
+      verifyDelta,
+      saveState,
+      askWithTimeout: vi.fn().mockResolvedValue(null),
+    });
+
+    await startWatch('/repo', deps);
+    await invokeHandler(HEAD_SHA);
+
+    // verifyDelta still called despite timeout
+    expect(verifyDelta).toHaveBeenCalledOnce();
+
+    // report mentions [unconfirmed]
+    const report = outLines.join('\n');
+    expect(report).toContain('[unconfirmed]');
+
+    const rec = historyRecords[0] as Record<string, unknown>;
+    expect(rec['intentConfirmed']).toBe(false);
+  });
+
+  it('OBJECTION with prompts: cursor unchanged after objection', async () => {
+    const verifyDelta = vi.fn().mockResolvedValue(OBJECTION_OUTCOME);
+    const saveState = vi.fn().mockResolvedValue(undefined);
+
+    const { deps, invokeHandler } = makeDeps({
+      loadConfig: async () => FAKE_CONFIG_AUTO,
+      loadState: async () => ({ baselineRef: BASE_SHA, intentCursor: '2026-06-10T09:00:00.000Z' }),
+      loadIntentSince: vi.fn().mockResolvedValue([ENTRY_A]),
+      verifyDelta,
+      saveState,
+    });
+
+    await startWatch('/repo', deps);
+    await invokeHandler(HEAD_SHA);
+
+    // saveState NOT called with HEAD as baseline (objection)
+    expect(saveState).not.toHaveBeenCalledWith('/repo', expect.objectContaining({ baselineRef: HEAD_SHA }));
+    // cursor NOT advanced
+    expect(saveState).not.toHaveBeenCalledWith(
+      '/repo',
+      expect.objectContaining({ intentCursor: ENTRY_A.at }),
+    );
+  });
+
+  it('APPROVAL_TIMEOUT_MS is exported and equals 60000', () => {
+    expect(APPROVAL_TIMEOUT_MS).toBe(60_000);
+  });
+
+  it('report intent line omits prompt count when 0 (fallback path)', async () => {
+    const verifyDelta = vi.fn().mockResolvedValue(PASS_OUTCOME);
+
+    const { deps, invokeHandler, outLines } = makeDeps({
+      loadConfig: async () => FAKE_CONFIG_AUTO,
+      loadIntentSince: vi.fn().mockResolvedValue([]),
+      verifyDelta,
+    });
+
+    await startWatch('/repo', deps);
+    await invokeHandler(HEAD_SHA);
+
+    const report = outLines.join('\n');
+    // The intent line should contain the fallback label but NOT "0 prompts"
+    expect(report).toMatch(/intent\s*:/);
+    expect(report).not.toMatch(/0 prompts/);
+  });
+
+  it('loadIntentSince called with state.intentCursor as sinceIso', async () => {
+    const existingCursor = '2026-06-10T09:00:00.000Z';
+    const loadIntentSince = vi.fn().mockResolvedValue([]);
+    const verifyDelta = vi.fn().mockResolvedValue(PASS_OUTCOME);
+
+    const { deps, invokeHandler } = makeDeps({
+      loadConfig: async () => FAKE_CONFIG_AUTO,
+      loadState: async () => ({ baselineRef: BASE_SHA, intentCursor: existingCursor }),
+      loadIntentSince,
+      verifyDelta,
+    });
+
+    await startWatch('/repo', deps);
+    await invokeHandler(HEAD_SHA);
+
+    expect(loadIntentSince).toHaveBeenCalledWith('/repo', existingCursor);
+  });
+
+  it('loadIntentSince called with null when state has no intentCursor', async () => {
+    const loadIntentSince = vi.fn().mockResolvedValue([]);
+    const verifyDelta = vi.fn().mockResolvedValue(PASS_OUTCOME);
+
+    const { deps, invokeHandler } = makeDeps({
+      loadConfig: async () => FAKE_CONFIG_AUTO,
+      loadState: async () => ({ baselineRef: BASE_SHA }),
+      loadIntentSince,
+      verifyDelta,
+    });
+
+    await startWatch('/repo', deps);
+    await invokeHandler(HEAD_SHA);
+
+    expect(loadIntentSince).toHaveBeenCalledWith('/repo', null);
   });
 });

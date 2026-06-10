@@ -8,6 +8,7 @@ export { TRIBUNAL_LOCAL_DIR };
 
 export const StateSchema = z.object({
   baselineRef: z.string().min(1),
+  intentCursor: z.string().min(1).optional(),
 });
 export type State = z.infer<typeof StateSchema>;
 

@@ -60,6 +60,22 @@ describe('state module', () => {
     });
   });
 
+  describe('StateSchema intentCursor', () => {
+    it('accepts state with intentCursor present', () => {
+      const state = { baselineRef: 'abc123def456', intentCursor: '2026-06-10T00:00:00.000Z' };
+      expect(StateSchema.parse(state)).toEqual(state);
+    });
+
+    it('accepts state without intentCursor (backward compat)', () => {
+      const state = { baselineRef: 'abc123def456' };
+      expect(StateSchema.parse(state)).toEqual(state);
+    });
+
+    it('rejects state with empty intentCursor', () => {
+      expect(() => StateSchema.parse({ baselineRef: 'abc', intentCursor: '' })).toThrow();
+    });
+  });
+
   describe('loadState', () => {
     it('returns null when state file does not exist', async () => {
       const repoDir = await makeTempRepo();
@@ -99,6 +115,36 @@ describe('state module', () => {
         'utf8',
       );
       await expect(loadState(repoDir)).rejects.toThrow(/invalid schema/i);
+      await cleanup(repoDir);
+    });
+
+    it('loads old state file without intentCursor (backward compat)', async () => {
+      const repoDir = await makeTempRepo();
+      const dir = path.join(repoDir, TRIBUNAL_LOCAL_DIR);
+      await fs.mkdir(dir, { recursive: true });
+      await fs.writeFile(
+        path.join(dir, 'state.json'),
+        JSON.stringify({ baselineRef: 'deadbeef1234' }),
+        'utf8',
+      );
+      const loaded = await loadState(repoDir);
+      expect(loaded).toEqual({ baselineRef: 'deadbeef1234' });
+      expect(loaded?.intentCursor).toBeUndefined();
+      await cleanup(repoDir);
+    });
+
+    it('loads state file with intentCursor', async () => {
+      const repoDir = await makeTempRepo();
+      const dir = path.join(repoDir, TRIBUNAL_LOCAL_DIR);
+      await fs.mkdir(dir, { recursive: true });
+      const iso = '2026-06-10T12:00:00.000Z';
+      await fs.writeFile(
+        path.join(dir, 'state.json'),
+        JSON.stringify({ baselineRef: 'deadbeef1234', intentCursor: iso }),
+        'utf8',
+      );
+      const loaded = await loadState(repoDir);
+      expect(loaded?.intentCursor).toBe(iso);
       await cleanup(repoDir);
     });
   });

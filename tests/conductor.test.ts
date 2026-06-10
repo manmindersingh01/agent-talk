@@ -236,6 +236,61 @@ describe('conductor.verifyDelta', () => {
   });
 });
 
+describe('conductor.verifyDelta with injected contract', () => {
+  it('uses the injected contract (skips commit-subject compilation) and emits contract-compiled with its goal', async () => {
+    const repo = await makeTempRepo(); repos.push(repo);
+    const base = await execa('git', ['-C', repo, 'rev-parse', 'HEAD']).then(({ stdout }) => stdout.trim());
+    await commit(repo, 'add something', 'something.txt');
+    const head = await execa('git', ['-C', repo, 'rev-parse', 'HEAD']).then(({ stdout }) => stdout.trim());
+
+    const injectedContract = {
+      goal: 'user-supplied goal from prompts',
+      acceptanceCriteria: ['do the thing', 'do it well'],
+    };
+
+    const events: RunEvent[] = [];
+    const outcome = await verifyDelta({
+      repoDir: repo,
+      baseRef: base,
+      headRef: head,
+      adversary: new FakeAdapter({ name: 'fake-adversary', verdict: { status: 'PASS' } }),
+      contract: injectedContract,
+      onEvent: (e) => events.push(e),
+    });
+
+    expect(outcome.skipped).toBe(false);
+    if (outcome.skipped) throw new Error('type narrowing');
+
+    // The returned contract is the injected one, not from commit subjects
+    expect(outcome.contract.goal).toBe('user-supplied goal from prompts');
+    expect(outcome.contract.acceptanceCriteria).toEqual(['do the thing', 'do it well']);
+
+    // contract-compiled event fired with injected goal
+    const contractEvent = events.find((e) => e.phase === 'contract-compiled');
+    expect(contractEvent).toBeDefined();
+    expect(contractEvent?.detail).toBe('user-supplied goal from prompts');
+  });
+
+  it('falls back to commit subjects when no contract is injected', async () => {
+    const repo = await makeTempRepo(); repos.push(repo);
+    const base = await execa('git', ['-C', repo, 'rev-parse', 'HEAD']).then(({ stdout }) => stdout.trim());
+    await commit(repo, 'the commit subject', 'file.txt');
+    const head = await execa('git', ['-C', repo, 'rev-parse', 'HEAD']).then(({ stdout }) => stdout.trim());
+
+    const outcome = await verifyDelta({
+      repoDir: repo,
+      baseRef: base,
+      headRef: head,
+      adversary: new FakeAdapter({ name: 'fake-adversary', verdict: { status: 'PASS' } }),
+      // no contract injected
+    });
+
+    expect(outcome.skipped).toBe(false);
+    if (outcome.skipped) throw new Error('type narrowing');
+    expect(outcome.contract.goal).toContain('the commit subject');
+  });
+});
+
 describe('summarizeDiff', () => {
   it('returns 0 files for empty patch', () => {
     expect(summarizeDiff('')).toBe('0 files, +0 -0');

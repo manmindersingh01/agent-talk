@@ -44,6 +44,8 @@ export interface VerifyDeltaOptions {
   headRef: string;
   adversary: AgentAdapter;
   onEvent?: (event: RunEvent) => void;
+  /** When provided, skip internal commit-subject compilation and use this contract directly. */
+  contract?: Contract;
 }
 
 export type VerifyDeltaOutcome =
@@ -145,13 +147,17 @@ export async function verifyDelta(opts: VerifyDeltaOptions): Promise<VerifyDelta
     return { skipped: true, reason: 'empty-delta' };
   }
 
-  // Build contract from commit subjects.
-  // Placeholder: sub-plan #3's Tier-1 compiler replaces this; intent will come from the
-  // running summary, not from commit messages.
-  const subjects = await commitSubjects(repoDir, baseRef, headRef);
-  const goal = subjects.length > 0 ? subjects.join('; ') : 'verify the delta';
-  const acceptanceCriteria = subjects.length > 0 ? subjects : ['verify the delta'];
-  const contract: Contract = { goal, acceptanceCriteria };
+  // Build contract: use injected contract when provided (sub-plan #3 Tier-1 path),
+  // otherwise fall back to commit subjects.
+  let contract: Contract;
+  if (opts.contract) {
+    contract = opts.contract;
+  } else {
+    const subjects = await commitSubjects(repoDir, baseRef, headRef);
+    const goal = subjects.length > 0 ? subjects.join('; ') : 'verify the delta';
+    const acceptanceCriteria = subjects.length > 0 ? subjects : ['verify the delta'];
+    contract = { goal, acceptanceCriteria };
+  }
   emit('contract-compiled', contract.goal);
 
   const wt = await createWorktree(repoDir, 'verify', headRef);
