@@ -107,9 +107,9 @@ When a commit is verified, the contract = your prompts since the last verified c
 
 #### The contract is distilled, not raw
 
-Before each gate, a Tier-1 compiler (one cheap headless call to your worker's CLI) distills your prompt window into `{goal, acceptance criteria, assumptions, unresolved questions}` — chatter dropped, later corrections supersede earlier asks, genuine ambiguities surfaced as open questions (shown in approval mode and in the report's `open :` line). If distillation fails, Tribunal falls back to your raw prompts, labeled `raw fallback`.
+The worker maintains `spec.md` itself — the CLAUDE.md block written by `tribunal init` instructs it to create the spec from your first instruction and update it in the same commit whenever direction changes. Every spec change is gated work: it's verified against YOUR captured prompts, and **on PASS it is blessed automatically** as standing intent. A spec changed with no captured user intent behind it is never blessed — the report warns instead. Trust comes from the independent verifier, not from the worker.
 
-`tribunal approve spec.md` blesses a spec file as standing project intent: it feeds every future distillation. Worker-written specs only become yardsticks after YOU bless them.
+`tribunal init` offers to bless a pre-existing spec; `tribunal approve <file>` remains as a manual escape hatch only.
 
 ### Autonomy modes
 
