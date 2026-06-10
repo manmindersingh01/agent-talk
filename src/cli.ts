@@ -17,6 +17,7 @@ import {
   saveConfig,
   ensureTribunalIgnored,
   loadConfig,
+  TRIBUNAL_LOCAL_DIR,
 } from './config.js';
 import { ensureAgentInstructions, ensurePromptHook } from './onboard.js';
 import { loadState, saveState, currentHead } from './state.js';
@@ -202,7 +203,9 @@ export function makeProgram(
     .addOption(new Option('--worker <agent>', 'agent that implements changes').choices(['claude', 'codex']))
     .addOption(new Option('--observer <agent>', 'agent that verifies changes').choices(['claude', 'codex']))
     .addOption(new Option('--mode <mode>', 'autonomy mode').choices(['approval', 'auto']))
-    .action(async (options: { repo: string; worker?: string; observer?: string; mode?: string }) => {
+    .option('--bless-spec', 'bless existing spec file as standing intent without prompting')
+    .option('--no-bless-spec', 'skip blessing the existing spec file without prompting')
+    .action(async (options: { repo: string; worker?: string; observer?: string; mode?: string; blessSpec?: boolean }) => {
       const repoDir = options.repo;
 
       // Resolve worker: flag → prompt
@@ -227,7 +230,7 @@ export function makeProgram(
         console.warn(`⚠️  worker and observer are the same vendor — independence is zero; this gate is weak`);
       }
 
-      await saveConfig(repoDir, { worker, observer, mode });
+      await saveConfig(repoDir, { worker, observer, mode, specPath: 'spec.md' });
 
       const modified = await ensureTribunalIgnored(repoDir);
       if (modified) {
@@ -253,6 +256,50 @@ export function makeProgram(
       }
 
       console.log(`config saved to ${configPath(repoDir)}`);
+
+      // Spec-blessing onboarding: load saved config to get specPath
+      const savedConfig = await loadConfig(repoDir);
+      const specPath = savedConfig?.specPath ?? 'spec.md';
+      const specFilePath = path.join(repoDir, specPath);
+      const blessedFilePath = path.join(repoDir, TRIBUNAL_LOCAL_DIR, 'blessed.md');
+
+      // Check conditions: spec file exists+non-empty, blessed.md not yet present
+      let specContent: string | null = null;
+      try {
+        const raw = await fs.readFile(specFilePath, 'utf8');
+        if (raw.trim().length > 0) specContent = raw.trim();
+      } catch (cause: unknown) {
+        if ((cause as NodeJS.ErrnoException).code !== 'ENOENT') throw cause;
+      }
+
+      let blessedExists = false;
+      try {
+        await fs.access(blessedFilePath);
+        blessedExists = true;
+      } catch {
+        // does not exist
+      }
+
+      if (specContent !== null && !blessedExists) {
+        let shouldBless: boolean;
+        if (options.blessSpec === true) {
+          shouldBless = true;
+        } else if (options.blessSpec === false) {
+          shouldBless = false;
+        } else {
+          // Ask interactively
+          const answer = await ask(`bless existing ${specPath} as standing intent? (y/n) [y]: `, 'y');
+          shouldBless = answer === '' || answer.toLowerCase() === 'y';
+        }
+
+        if (shouldBless) {
+          await saveBlessed(repoDir, specContent, specPath);
+          const lineCount = specContent.split('\n').length;
+          console.log(`blessed ${specPath} as standing intent (${lineCount} lines)`);
+        } else {
+          console.log(`skipped blessing ${specPath}`);
+        }
+      }
     });
 
   program

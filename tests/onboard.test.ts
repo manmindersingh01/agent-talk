@@ -53,6 +53,16 @@ describe('onboard module', () => {
       expect(block).toContain('Tribunal');
       expect(block).toContain('commit');
     });
+
+    it('contains spec.md maintenance instruction', () => {
+      const block = tribunalInstructionsBlock();
+      expect(block).toContain('Maintain `spec.md`');
+    });
+
+    it('contains IN THE SAME COMMIT instruction', () => {
+      const block = tribunalInstructionsBlock();
+      expect(block).toContain('IN THE SAME COMMIT');
+    });
   });
 
   describe('ensureAgentInstructions', () => {
@@ -136,6 +146,34 @@ describe('onboard module', () => {
       const content = await fs.readFile(path.join(tmpDir, 'CLAUDE.md'), 'utf8');
       expect(content).toContain('# Header');
       expect(content).toContain(TRIBUNAL_BLOCK_BEGIN);
+    });
+
+    it('upgrades a repo with the old 3-item block to the new 4-item version in-place', async () => {
+      // Write the old 3-item block manually (no spec.md item)
+      const oldBlock = `${TRIBUNAL_BLOCK_BEGIN}
+## Tribunal verification gate (auto-managed — do not edit inside markers)
+This repository is gated by Tribunal: an independent agent verifies each commit's
+delta against what the user asked for.
+1. After completing each discrete, reviewable unit of work, create a git commit
+   IMMEDIATELY. Do not batch unrelated changes into one commit.
+2. The commit message must describe WHAT THE USER ASKED FOR (the intent), not
+   implementation details.
+3. Never amend, squash, or rebase commits that Tribunal has already verified.
+${TRIBUNAL_BLOCK_END}`;
+      const fullContent = `# Header\n\n${oldBlock}\n\n## Footer\n`;
+      await fs.writeFile(path.join(tmpDir, 'CLAUDE.md'), fullContent, 'utf8');
+      await fs.writeFile(path.join(tmpDir, 'AGENTS.md'), fullContent, 'utf8');
+
+      const changed = await ensureAgentInstructions(tmpDir);
+      expect(changed).toBe(true);
+
+      const claudeMd = await fs.readFile(path.join(tmpDir, 'CLAUDE.md'), 'utf8');
+      // In-place: surrounding content preserved
+      expect(claudeMd).toContain('# Header');
+      expect(claudeMd).toContain('## Footer');
+      // New item 4 present
+      expect(claudeMd).toContain('Maintain `spec.md`');
+      expect(claudeMd).toContain('IN THE SAME COMMIT');
     });
 
     it('returns true when only one of the two files needs updating', async () => {

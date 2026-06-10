@@ -22,6 +22,7 @@ export const ConfigSchema = z.object({
   worker: AgentNameSchema,
   observer: AgentNameSchema,
   mode: ModeSchema.default('approval'),
+  specPath: z.string().min(1).default('spec.md'),
 });
 export type Config = z.infer<typeof ConfigSchema>;
 

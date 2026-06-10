@@ -6,6 +6,7 @@ import { randomUUID } from 'node:crypto';
 import { makeProgram, type RunFn, type AskFn, type StartWatchFn, type LaunchChatFn, type ReadStdinFn } from '../src/cli.js';
 import type { RunOptions, RunOutcome } from '../src/conductor.js';
 import { configPath, loadConfig } from '../src/config.js';
+import { blessedPath } from '../src/blessed.js';
 import { intentPath } from '../src/intent.js';
 import { TRIBUNAL_BLOCK_BEGIN, TRIBUNAL_BLOCK_END } from '../src/onboard.js';
 
@@ -121,7 +122,7 @@ describe('cli', () => {
         spy.mockRestore();
       }
       const config = await loadConfig(tmpDir);
-      expect(config).toEqual({ worker: 'codex', observer: 'claude', mode: 'approval' });
+      expect(config).toEqual({ worker: 'codex', observer: 'claude', mode: 'approval', specPath: 'spec.md' });
       // gitignore should be updated
       const gitignore = await fs.readFile(path.join(tmpDir, '.gitignore'), 'utf8');
       expect(gitignore).toContain('.tribunal/');
@@ -160,8 +161,8 @@ describe('cli', () => {
         spy.mockRestore();
       }
       const config = await loadConfig(tmpDir);
-      expect(config).toEqual({ worker: 'claude', observer: 'codex', mode: 'approval' });
-      expect(answers).toHaveLength(3); // prompted for worker, observer, and mode
+      expect(config).toEqual({ worker: 'claude', observer: 'codex', mode: 'approval', specPath: 'spec.md' });
+      expect(answers).toHaveLength(3); // prompted for worker, observer, and mode (no spec.md → no spec question)
     });
 
     it('prints same vendor warning when worker and observer are the same', async () => {
@@ -235,6 +236,149 @@ describe('cli', () => {
       expect(claudeMd).toContain(TRIBUNAL_BLOCK_END);
       expect(agentsMd).toContain(TRIBUNAL_BLOCK_BEGIN);
       expect(agentsMd).toContain(TRIBUNAL_BLOCK_END);
+    });
+
+    it('init with existing spec.md and ask returning "" blesses spec.md and prints line', async () => {
+      tmpDir = await makeTmpDir();
+      // Write spec.md
+      await fs.writeFile(path.join(tmpDir, 'spec.md'), 'goal: build something\nscope: wide', 'utf8');
+      // ask always returns '' (default y for agent/mode prompts and spec question)
+      const fakeAsk: AskFn = async () => '';
+      const logs: string[] = [];
+      const spy = vi.spyOn(console, 'log').mockImplementation((msg: string) => { logs.push(msg); });
+      try {
+        const program = makeProgram(undefined, fakeAsk);
+        await program.parseAsync(['node', 'tribunal', 'init', '--repo', tmpDir]);
+      } finally {
+        spy.mockRestore();
+      }
+      // blessed.md must exist
+      const blessedFile = blessedPath(tmpDir);
+      const blessedContent = await fs.readFile(blessedFile, 'utf8');
+      expect(blessedContent).toContain('build something');
+      // print line
+      expect(logs.join('\n')).toMatch(/blessed spec\.md as standing intent/);
+    });
+
+    it('init with existing spec.md and ask returning "n" skips blessing and prints skip line', async () => {
+      tmpDir = await makeTmpDir();
+      await fs.writeFile(path.join(tmpDir, 'spec.md'), 'goal: something', 'utf8');
+      // ask returns '' for worker/mode but 'n' for the spec blessing question
+      let callCount = 0;
+      const fakeAsk: AskFn = async (question) => {
+        callCount++;
+        // The spec question contains 'bless existing'
+        if (question.includes('bless existing')) return 'n';
+        return ''; // defaults for worker/observer/mode
+      };
+      const logs: string[] = [];
+      const spy = vi.spyOn(console, 'log').mockImplementation((msg: string) => { logs.push(msg); });
+      try {
+        const program = makeProgram(undefined, fakeAsk);
+        await program.parseAsync(['node', 'tribunal', 'init', '--repo', tmpDir]);
+      } finally {
+        spy.mockRestore();
+      }
+      // blessed.md must NOT exist
+      const blessedFile = blessedPath(tmpDir);
+      await expect(fs.access(blessedFile)).rejects.toThrow();
+      expect(logs.join('\n')).toMatch(/skipped blessing spec\.md/);
+    });
+
+    it('init with --bless-spec flag blesses without calling ask for the spec question', async () => {
+      tmpDir = await makeTmpDir();
+      await fs.writeFile(path.join(tmpDir, 'spec.md'), 'goal: build widget', 'utf8');
+      // ask fn that throws if called for the spec question — worker/mode may still use ask
+      // We provide --worker/--observer/--mode so ONLY the spec question would ask
+      const noSpecAsk: AskFn = async (question) => {
+        if (question.includes('bless existing')) throw new Error('ask should not be called for spec with --bless-spec');
+        return '';
+      };
+      const logs: string[] = [];
+      const spy = vi.spyOn(console, 'log').mockImplementation((msg: string) => { logs.push(msg); });
+      try {
+        const program = makeProgram(undefined, noSpecAsk);
+        await program.parseAsync([
+          'node', 'tribunal', 'init',
+          '--repo', tmpDir,
+          '--worker', 'claude', '--observer', 'codex', '--mode', 'approval',
+          '--bless-spec',
+        ]);
+      } finally {
+        spy.mockRestore();
+      }
+      const blessedFile = blessedPath(tmpDir);
+      const blessedContent = await fs.readFile(blessedFile, 'utf8');
+      expect(blessedContent).toContain('build widget');
+      expect(logs.join('\n')).toMatch(/blessed spec\.md as standing intent/);
+    });
+
+    it('init with --no-bless-spec flag skips blessing without asking', async () => {
+      tmpDir = await makeTmpDir();
+      await fs.writeFile(path.join(tmpDir, 'spec.md'), 'goal: build widget', 'utf8');
+      const noSpecAsk: AskFn = async (question) => {
+        if (question.includes('bless existing')) throw new Error('ask should not be called for spec with --no-bless-spec');
+        return '';
+      };
+      const logs: string[] = [];
+      const spy = vi.spyOn(console, 'log').mockImplementation((msg: string) => { logs.push(msg); });
+      try {
+        const program = makeProgram(undefined, noSpecAsk);
+        await program.parseAsync([
+          'node', 'tribunal', 'init',
+          '--repo', tmpDir,
+          '--worker', 'claude', '--observer', 'codex', '--mode', 'approval',
+          '--no-bless-spec',
+        ]);
+      } finally {
+        spy.mockRestore();
+      }
+      const blessedFile = blessedPath(tmpDir);
+      await expect(fs.access(blessedFile)).rejects.toThrow();
+      expect(logs.join('\n')).toMatch(/skipped blessing spec\.md/);
+    });
+
+    it('init with no spec.md does not ask the spec question', async () => {
+      tmpDir = await makeTmpDir();
+      // no spec.md written
+      let specQuestionAsked = false;
+      const fakeAsk: AskFn = async (question) => {
+        if (question.includes('bless existing')) specQuestionAsked = true;
+        return '';
+      };
+      const spy = vi.spyOn(console, 'log').mockImplementation(() => {});
+      try {
+        const program = makeProgram(undefined, fakeAsk);
+        await program.parseAsync(['node', 'tribunal', 'init', '--repo', tmpDir]);
+      } finally {
+        spy.mockRestore();
+      }
+      expect(specQuestionAsked).toBe(false);
+    });
+
+    it('init with pre-existing blessed.md does not ask the spec question', async () => {
+      tmpDir = await makeTmpDir();
+      await fs.writeFile(path.join(tmpDir, 'spec.md'), 'goal: something', 'utf8');
+      // Pre-create blessed.md
+      await fs.mkdir(path.join(tmpDir, '.tribunal'), { recursive: true });
+      await fs.writeFile(path.join(tmpDir, '.tribunal', 'blessed.md'), 'prior blessing', 'utf8');
+      let specQuestionAsked = false;
+      const fakeAsk: AskFn = async (question) => {
+        if (question.includes('bless existing')) specQuestionAsked = true;
+        return '';
+      };
+      const spy = vi.spyOn(console, 'log').mockImplementation(() => {});
+      try {
+        const program = makeProgram(undefined, fakeAsk);
+        await program.parseAsync(['node', 'tribunal', 'init', '--repo', tmpDir,
+          '--worker', 'claude', '--observer', 'codex', '--mode', 'approval']);
+      } finally {
+        spy.mockRestore();
+      }
+      expect(specQuestionAsked).toBe(false);
+      // blessed.md should still have old content (not re-blessed)
+      const blessedContent = await fs.readFile(path.join(tmpDir, '.tribunal', 'blessed.md'), 'utf8');
+      expect(blessedContent).toContain('prior blessing');
     });
 
     it('creates .claude/settings.json with capture-intent hook after init', async () => {

@@ -15,6 +15,10 @@ delta against what the user asked for.
 2. The commit message must describe WHAT THE USER ASKED FOR (the intent), not
    implementation details.
 3. Never amend, squash, or rebase commits that Tribunal has already verified.
+4. Maintain \`spec.md\` at the repo root: if it does not exist, create it from the
+   user's first instruction (goal, scope, conventions). Update it IN THE SAME COMMIT
+   whenever the user's direction changes or new conventions emerge.
+   Keep it short and current — it is the project's standing intent.
 ${TRIBUNAL_BLOCK_END}`;
 }
 
