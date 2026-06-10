@@ -11,7 +11,8 @@ import type { AgentAdapter, Contract } from './types.js';
 import type { Ui } from './ui.js';
 import type { loadIntentSince as LoadIntentSinceFn } from './intent.js';
 import type { DistillFn } from './distill.js';
-import type { loadBlessed as LoadBlessedFn } from './blessed.js';
+import type { loadBlessed as LoadBlessedFn, saveBlessed as SaveBlessedFn } from './blessed.js';
+import type { changedFiles as ChangedFilesFn, fileAtRef as FileAtRefFn } from './worktree.js';
 
 /** Timeout for the approval-mode prompt before proceeding unconfirmed. */
 export const APPROVAL_TIMEOUT_MS = 60_000;
@@ -37,6 +38,12 @@ export interface WatchDeps {
   makeDistill: (agent: AgentName) => DistillFn;
   /** Load the blessed standing intent (null if absent). */
   loadBlessed: typeof LoadBlessedFn;
+  /** Return list of files changed between two refs (git diff --name-only). */
+  changedFiles: typeof ChangedFilesFn;
+  /** Return file content at a given ref, or null if absent. */
+  fileAtRef: typeof FileAtRefFn;
+  /** Save content as blessed standing intent. */
+  saveBlessed: typeof SaveBlessedFn;
 }
 
 /**
@@ -81,7 +88,7 @@ export async function startWatch(repoDir: string, deps: WatchDeps): Promise<Watc
   const {
     loadConfig, loadState, saveState, currentHead, watchCommits, verifyDelta,
     makeAdversary, ui, out, appendHistory, loadIntentSince, askWithTimeout,
-    makeDistill, loadBlessed,
+    makeDistill, loadBlessed, changedFiles, fileAtRef, saveBlessed,
   } = deps;
 
   // 1. Config check
@@ -112,6 +119,15 @@ export async function startWatch(repoDir: string, deps: WatchDeps): Promise<Watc
 
     // --- Step 1: Load intent entries since cursor ---
     const entries = await loadIntentSince(repoDir, state!.intentCursor ?? null);
+
+    // --- Step 1b: Detect spec change for this gate ---
+    // Errors are non-fatal: skip spec lifecycle for this gate only.
+    let specChanged = false;
+    try {
+      specChanged = (await changedFiles(repoDir, base, head)).includes(config.specPath);
+    } catch {
+      out('⚠ could not list changed files — spec lifecycle skipped this gate');
+    }
 
     // --- Step 2: Draft contract from intent entries ---
     let contract: Contract | null;
@@ -169,10 +185,18 @@ export async function startWatch(repoDir: string, deps: WatchDeps): Promise<Watc
         if (unresolved.length > 0) {
           lines.push(`  unresolved: ${unresolved.join('; ')}`);
         }
+        if (specChanged) {
+          lines.push(`  note: this commit updates ${config.specPath} — it will be blessed on PASS`);
+        }
         lines.push(`  Enter=accept · type the correct intent · s=skip this gate > `);
         question = lines.join('\n');
       } else {
-        question = `verify ${short(base)}..${short(head)} against: "(commit messages)"\n  Enter=accept · type the correct intent · s=skip this gate > `;
+        const noContractLines = [`verify ${short(base)}..${short(head)} against: "(commit messages)"`];
+        if (specChanged) {
+          noContractLines.push(`  note: this commit updates ${config.specPath} — it will be blessed on PASS`);
+        }
+        noContractLines.push(`  Enter=accept · type the correct intent · s=skip this gate > `);
+        question = noContractLines.join('\n');
       }
       const answer = await askWithTimeout(question, APPROVAL_TIMEOUT_MS);
 
@@ -194,6 +218,8 @@ export async function startWatch(repoDir: string, deps: WatchDeps): Promise<Watc
           intentSource,
           promptCount,
           intentConfirmed: false,
+          specChanged,
+          specBlessed: false,
         });
         return;
       } else {
@@ -209,6 +235,12 @@ export async function startWatch(repoDir: string, deps: WatchDeps): Promise<Watc
         intentConfirmed = true;
       }
     }
+
+    // Guardrail: only user-authored intent justifies auto-blessing a spec update.
+    // This is computed AFTER the approval branch so user-override is captured correctly.
+    const userAuthoredIntent = intentSource === 'user-prompts (distilled)'
+      || intentSource === 'user-prompts (raw fallback)'
+      || intentSource === 'user-override';
 
     // --- Step 4: Verify ---
     const startedAt = Date.now();
@@ -297,6 +329,25 @@ export async function startWatch(repoDir: string, deps: WatchDeps): Promise<Watc
       state = newState;
       await saveState(repoDir, state);
       out(`▸ baseline advanced to ${short(head)}`);
+
+      // Spec lifecycle: bless the new spec on PASS iff user-authored intent confirmed it.
+      let specBlessed = false;
+      if (specChanged && userAuthoredIntent) {
+        try {
+          const content = await fileAtRef(repoDir, head, config.specPath);
+          if (content !== null && content.trim() !== '') {
+            await saveBlessed(repoDir, content, config.specPath);
+            specBlessed = true;
+            out(`▸ ${config.specPath} updated and blessed as standing intent`);
+          }
+        } catch {
+          out(`⚠ failed to bless ${config.specPath} — gate outcome unaffected`);
+        }
+      } else if (specChanged) {
+        // Spec changed but no user-authored intent to anchor the bless — flag it.
+        out(`⚠ ${config.specPath} changed but NOT blessed — no captured user intent to verify it against`);
+      }
+
       await appendHistory(repoDir, {
         at: new Date().toISOString(),
         base,
@@ -309,6 +360,8 @@ export async function startWatch(repoDir: string, deps: WatchDeps): Promise<Watc
         intentConfirmed,
         tier1,
         unresolvedCount,
+        specChanged,
+        specBlessed,
       });
     } else {
       const objection = verdict.objection;
@@ -324,6 +377,9 @@ export async function startWatch(repoDir: string, deps: WatchDeps): Promise<Watc
         }),
       );
       out(`▸ baseline stays at ${short(base)} — objection must be resolved`);
+      if (specChanged) {
+        out(`▸ ${config.specPath} changed but unblessed (objection)`);
+      }
       await appendHistory(repoDir, {
         at: new Date().toISOString(),
         base,
@@ -338,6 +394,8 @@ export async function startWatch(repoDir: string, deps: WatchDeps): Promise<Watc
         intentConfirmed,
         tier1,
         unresolvedCount,
+        specChanged,
+        specBlessed: false,
       });
     }
   }, {

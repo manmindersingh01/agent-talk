@@ -53,6 +53,31 @@ export async function captureDiff(worktreeDir: string): Promise<Diff> {
   return { patch: stdout, isEmpty: stdout.trim() === '' };
 }
 
+/**
+ * Return the list of file paths changed between baseRef and headRef.
+ * Uses `git diff --name-only base..head`. Safe: execa uses argv[], git rejects 'sha..--flag'.
+ */
+export async function changedFiles(repoDir: string, baseRef: string, headRef: string): Promise<string[]> {
+  // Safe: execa uses argv[], not a shell; git rejects 'sha..--flag' as an invalid revision.
+  const { stdout } = await git(repoDir, ['diff', '--name-only', `${baseRef}..${headRef}`]);
+  return stdout.split('\n').filter((l) => l.length > 0);
+}
+
+/**
+ * Return the content of filePath at the given ref, or null if the file does not exist at that ref.
+ * Uses `git show ref:filePath`. Never reads from the working tree.
+ */
+export async function fileAtRef(repoDir: string, ref: string, filePath: string): Promise<string | null> {
+  try {
+    // Safe: execa uses argv[], not a shell; git rejects invalid revision forms.
+    const { stdout } = await git(repoDir, ['show', `${ref}:${filePath}`]);
+    return stdout;
+  } catch {
+    // git exits non-zero when the file is absent at that ref
+    return null;
+  }
+}
+
 export async function removeWorktree(repoDir: string, wt: Worktree): Promise<void> {
   await git(repoDir, ['worktree', 'remove', '--force', wt.dir]);
   try {

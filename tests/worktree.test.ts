@@ -3,7 +3,7 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { execa } from 'execa';
 import { makeTempRepo, cleanup } from './helpers/tempRepo.js';
-import { createWorktree, captureDiff, removeWorktree, captureRangeDiff, commitSubjects, type Worktree } from '../src/worktree.js';
+import { createWorktree, captureDiff, removeWorktree, captureRangeDiff, commitSubjects, changedFiles, fileAtRef, type Worktree } from '../src/worktree.js';
 
 const repos: string[] = [];
 const worktrees: Array<{ repo: string; wt: Worktree }> = [];
@@ -115,5 +115,52 @@ describe('commitSubjects', () => {
     const head = await execa('git', ['-C', repo, 'rev-parse', 'HEAD']).then(({ stdout }) => stdout.trim());
     const subjects = await commitSubjects(repo, head, head);
     expect(subjects).toEqual([]);
+  });
+});
+
+describe('changedFiles', () => {
+  it('returns exactly the touched paths across two commits', async () => {
+    const repo = await makeTempRepo(); repos.push(repo);
+    const base = await execa('git', ['-C', repo, 'rev-parse', 'HEAD']).then(({ stdout }) => stdout.trim());
+    await commit(repo, 'add alpha', 'alpha.txt');
+    const head = await commit(repo, 'add beta', 'beta.txt');
+
+    const files = await changedFiles(repo, base, head);
+    // Both files were touched in the range base..head
+    expect(files).toContain('alpha.txt');
+    expect(files).toContain('beta.txt');
+    // No extra files
+    expect(files).toHaveLength(2);
+  });
+
+  it('returns empty array when base === head (no changes)', async () => {
+    const repo = await makeTempRepo(); repos.push(repo);
+    const head = await execa('git', ['-C', repo, 'rev-parse', 'HEAD']).then(({ stdout }) => stdout.trim());
+
+    const files = await changedFiles(repo, head, head);
+    expect(files).toEqual([]);
+  });
+});
+
+describe('fileAtRef', () => {
+  it('returns content at an older ref (BEFORE a later change)', async () => {
+    const repo = await makeTempRepo(); repos.push(repo);
+    // commit the file with content v1
+    const sha1 = await commit(repo, 'initial spec', 'spec.md');
+    await fs.writeFile(path.join(repo, 'spec.md'), 'version two\n', 'utf8');
+    await execa('git', ['-C', repo, 'add', '-A']);
+    await execa('git', ['-C', repo, 'commit', '-q', '-m', 'update spec']);
+    // content at sha1 should still be the first message
+    const content = await fileAtRef(repo, sha1, 'spec.md');
+    expect(content).toContain('initial spec');
+    expect(content).not.toContain('version two');
+  });
+
+  it('returns null for a nonexistent path at a ref', async () => {
+    const repo = await makeTempRepo(); repos.push(repo);
+    const head = await execa('git', ['-C', repo, 'rev-parse', 'HEAD']).then(({ stdout }) => stdout.trim());
+
+    const content = await fileAtRef(repo, head, 'does-not-exist.txt');
+    expect(content).toBeNull();
   });
 });

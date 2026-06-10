@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, vi, type Mock } from 'vitest';
 import type { WatchDeps } from '../src/watch.js';
 import { startWatch, APPROVAL_TIMEOUT_MS } from '../src/watch.js';
 import type { Config } from '../src/config.js';
@@ -88,6 +88,9 @@ function makeDeps(overrides: Partial<WatchDeps> = {}): {
     askWithTimeout: vi.fn().mockResolvedValue(''),
     makeDistill: fakeMakeDistill,
     loadBlessed: vi.fn().mockResolvedValue(null),
+    changedFiles: vi.fn().mockResolvedValue([]),
+    fileAtRef: vi.fn().mockResolvedValue(null),
+    saveBlessed: vi.fn().mockResolvedValue(undefined),
     ...overrides,
   };
 
@@ -833,5 +836,236 @@ describe('startWatch — distiller + blessed intent (Task 4)', () => {
     await invokeHandler(HEAD_SHA);
 
     expect(fakeMakeDistill).toHaveBeenCalledWith('claude');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Task 5: Spec lifecycle — bless-on-PASS with de-taint guardrail
+// ---------------------------------------------------------------------------
+
+describe('startWatch — spec lifecycle (Task 5)', () => {
+  const ENTRY_A: IntentEntry = { at: '2026-06-10T10:00:00.000Z', prompt: 'add login page' };
+  const SPEC_CONTENT = '# Project Spec\n\ngoal: build login page\n';
+
+  // Test 1: PASS + distilled intent + specChanged → saveBlessed called; out has blessed line; history specChanged/specBlessed true
+  it('PASS + distilled intent + specChanged → saveBlessed called; out has blessed line; history specBlessed true', async () => {
+    const saveBlessed = vi.fn().mockResolvedValue(undefined);
+    const fileAtRef = vi.fn().mockResolvedValue(SPEC_CONTENT);
+    const distillFn: DistillFn = vi.fn().mockResolvedValue({
+      goal: 'add login page', acceptanceCriteria: ['login works'], assumptions: [], unresolved: [],
+    });
+
+    const { deps, invokeHandler, outLines, historyRecords } = makeDeps({
+      loadConfig: async () => FAKE_CONFIG_AUTO,
+      loadIntentSince: vi.fn().mockResolvedValue([ENTRY_A]),
+      verifyDelta: vi.fn().mockResolvedValue(PASS_OUTCOME),
+      makeDistill: vi.fn(() => distillFn),
+      changedFiles: vi.fn().mockResolvedValue(['spec.md']),
+      fileAtRef,
+      saveBlessed,
+    });
+
+    await startWatch('/repo', deps);
+    await invokeHandler(HEAD_SHA);
+
+    // saveBlessed called with correct args
+    expect(saveBlessed).toHaveBeenCalledOnce();
+    expect(saveBlessed).toHaveBeenCalledWith('/repo', SPEC_CONTENT, 'spec.md');
+
+    // out contains blessed line
+    expect(outLines.join('\n')).toContain('updated and blessed');
+
+    // history flags
+    const rec = historyRecords[0] as Record<string, unknown>;
+    expect(rec['specChanged']).toBe(true);
+    expect(rec['specBlessed']).toBe(true);
+  });
+
+  // Test 2: PASS + commit-message fallback + specChanged → saveBlessed NEVER called; out has NOT blessed warning; history specBlessed false
+  it('PASS + commit-message fallback + specChanged → saveBlessed never called; out has NOT blessed warning; history specBlessed false', async () => {
+    const saveBlessed = vi.fn().mockResolvedValue(undefined);
+
+    const { deps, invokeHandler, outLines, historyRecords } = makeDeps({
+      loadConfig: async () => FAKE_CONFIG_AUTO,
+      loadIntentSince: vi.fn().mockResolvedValue([]), // no intent entries → commit-message fallback
+      verifyDelta: vi.fn().mockResolvedValue(PASS_OUTCOME),
+      changedFiles: vi.fn().mockResolvedValue(['spec.md']),
+      fileAtRef: vi.fn().mockResolvedValue(SPEC_CONTENT),
+      saveBlessed,
+    });
+
+    await startWatch('/repo', deps);
+    await invokeHandler(HEAD_SHA);
+
+    expect(saveBlessed).not.toHaveBeenCalled();
+    expect(outLines.join('\n')).toContain('NOT blessed');
+
+    const rec = historyRecords[0] as Record<string, unknown>;
+    expect(rec['specChanged']).toBe(true);
+    expect(rec['specBlessed']).toBe(false);
+  });
+
+  // Test 3: PASS + user-override + specChanged → blessed (user-authored)
+  it('PASS + user-override + specChanged → saveBlessed called (user-authored)', async () => {
+    const saveBlessed = vi.fn().mockResolvedValue(undefined);
+    const fileAtRef = vi.fn().mockResolvedValue(SPEC_CONTENT);
+
+    const { deps, invokeHandler } = makeDeps({
+      loadConfig: async () => FAKE_CONFIG, // approval mode so override is possible
+      loadIntentSince: vi.fn().mockResolvedValue([ENTRY_A]),
+      verifyDelta: vi.fn().mockResolvedValue(PASS_OUTCOME),
+      askWithTimeout: vi.fn().mockResolvedValue('my override intent'),
+      changedFiles: vi.fn().mockResolvedValue(['spec.md']),
+      fileAtRef,
+      saveBlessed,
+    });
+
+    await startWatch('/repo', deps);
+    await invokeHandler(HEAD_SHA);
+
+    expect(saveBlessed).toHaveBeenCalledOnce();
+    expect(saveBlessed).toHaveBeenCalledWith('/repo', SPEC_CONTENT, 'spec.md');
+  });
+
+  // Test 4: OBJECTION + specChanged → saveBlessed never called; out has unblessed (objection)
+  it('OBJECTION + specChanged → saveBlessed never called; out contains "unblessed (objection)"', async () => {
+    const saveBlessed = vi.fn().mockResolvedValue(undefined);
+    const distillFn: DistillFn = vi.fn().mockResolvedValue({
+      goal: 'add login page', acceptanceCriteria: ['login works'], assumptions: [], unresolved: [],
+    });
+
+    const { deps, invokeHandler, outLines, historyRecords } = makeDeps({
+      loadConfig: async () => FAKE_CONFIG_AUTO,
+      loadIntentSince: vi.fn().mockResolvedValue([ENTRY_A]),
+      verifyDelta: vi.fn().mockResolvedValue(OBJECTION_OUTCOME),
+      makeDistill: vi.fn(() => distillFn),
+      changedFiles: vi.fn().mockResolvedValue(['spec.md']),
+      fileAtRef: vi.fn().mockResolvedValue(SPEC_CONTENT),
+      saveBlessed,
+    });
+
+    await startWatch('/repo', deps);
+    await invokeHandler(HEAD_SHA);
+
+    expect(saveBlessed).not.toHaveBeenCalled();
+    expect(outLines.join('\n')).toContain('unblessed (objection)');
+
+    const rec = historyRecords[0] as Record<string, unknown>;
+    expect(rec['specChanged']).toBe(true);
+    expect(rec['specBlessed']).toBe(false);
+  });
+
+  // Test 5: No spec change → no spec out lines; saveBlessed never; history specChanged false
+  it('no spec change → no spec-related out lines; saveBlessed never called; history specChanged false', async () => {
+    const saveBlessed = vi.fn().mockResolvedValue(undefined);
+    const distillFn: DistillFn = vi.fn().mockResolvedValue({
+      goal: 'task', acceptanceCriteria: [], assumptions: [], unresolved: [],
+    });
+
+    const { deps, invokeHandler, outLines, historyRecords } = makeDeps({
+      loadConfig: async () => FAKE_CONFIG_AUTO,
+      loadIntentSince: vi.fn().mockResolvedValue([ENTRY_A]),
+      verifyDelta: vi.fn().mockResolvedValue(PASS_OUTCOME),
+      makeDistill: vi.fn(() => distillFn),
+      changedFiles: vi.fn().mockResolvedValue([]), // spec.md NOT in changed files
+      fileAtRef: vi.fn().mockResolvedValue(null),
+      saveBlessed,
+    });
+
+    await startWatch('/repo', deps);
+    await invokeHandler(HEAD_SHA);
+
+    expect(saveBlessed).not.toHaveBeenCalled();
+    expect(outLines.join('\n')).not.toContain('spec.md');
+
+    const rec = historyRecords[0] as Record<string, unknown>;
+    expect(rec['specChanged']).toBe(false);
+    expect(rec['specBlessed']).toBe(false);
+  });
+
+  // Test 6: fileAtRef → null (spec deleted in the commit) → not blessed, no crash, history specBlessed false
+  it('fileAtRef returns null (spec deleted in commit) → not blessed, no crash, history specBlessed false', async () => {
+    const saveBlessed = vi.fn().mockResolvedValue(undefined);
+    const distillFn: DistillFn = vi.fn().mockResolvedValue({
+      goal: 'delete spec', acceptanceCriteria: [], assumptions: [], unresolved: [],
+    });
+
+    const { deps, invokeHandler, historyRecords } = makeDeps({
+      loadConfig: async () => FAKE_CONFIG_AUTO,
+      loadIntentSince: vi.fn().mockResolvedValue([ENTRY_A]),
+      verifyDelta: vi.fn().mockResolvedValue(PASS_OUTCOME),
+      makeDistill: vi.fn(() => distillFn),
+      changedFiles: vi.fn().mockResolvedValue(['spec.md']),
+      fileAtRef: vi.fn().mockResolvedValue(null), // file absent at head
+      saveBlessed,
+    });
+
+    await startWatch('/repo', deps);
+    await expect(invokeHandler(HEAD_SHA)).resolves.not.toThrow();
+
+    expect(saveBlessed).not.toHaveBeenCalled();
+
+    const rec = historyRecords[0] as Record<string, unknown>;
+    expect(rec['specChanged']).toBe(true);
+    expect(rec['specBlessed']).toBe(false);
+  });
+
+  // Test 7: changedFiles throws → gate still verifies normally; out contains 'spec lifecycle skipped'
+  it('changedFiles throws → gate still completes; out contains "spec lifecycle skipped"', async () => {
+    const verifyDelta = vi.fn().mockResolvedValue(PASS_OUTCOME);
+    const saveBlessed = vi.fn().mockResolvedValue(undefined);
+    const distillFn: DistillFn = vi.fn().mockResolvedValue({
+      goal: 'task', acceptanceCriteria: [], assumptions: [], unresolved: [],
+    });
+
+    const { deps, invokeHandler, outLines, historyRecords } = makeDeps({
+      loadConfig: async () => FAKE_CONFIG_AUTO,
+      loadIntentSince: vi.fn().mockResolvedValue([ENTRY_A]),
+      verifyDelta,
+      makeDistill: vi.fn(() => distillFn),
+      changedFiles: vi.fn().mockRejectedValue(new Error('git error')),
+      saveBlessed,
+    });
+
+    await startWatch('/repo', deps);
+    await expect(invokeHandler(HEAD_SHA)).resolves.not.toThrow();
+
+    // verification still ran
+    expect(verifyDelta).toHaveBeenCalledOnce();
+    // no bless attempted
+    expect(saveBlessed).not.toHaveBeenCalled();
+    // warning in output
+    expect(outLines.join('\n')).toContain('spec lifecycle skipped');
+
+    // history still recorded normally
+    const rec = historyRecords[0] as Record<string, unknown>;
+    expect(rec['specChanged']).toBe(false);
+    expect(rec['specBlessed']).toBe(false);
+  });
+
+  // Test 8: Approval mode + specChanged → question contains 'it will be blessed on PASS'
+  it('approval mode + specChanged → question contains "it will be blessed on PASS"', async () => {
+    const askWithTimeout = vi.fn().mockResolvedValue('');
+    const distillFn: DistillFn = vi.fn().mockResolvedValue({
+      goal: 'add feature', acceptanceCriteria: ['works'], assumptions: [], unresolved: [],
+    });
+
+    const { deps, invokeHandler } = makeDeps({
+      loadConfig: async () => FAKE_CONFIG, // approval mode
+      loadIntentSince: vi.fn().mockResolvedValue([ENTRY_A]),
+      verifyDelta: vi.fn().mockResolvedValue(PASS_OUTCOME),
+      makeDistill: vi.fn(() => distillFn),
+      changedFiles: vi.fn().mockResolvedValue(['spec.md']),
+      fileAtRef: vi.fn().mockResolvedValue(SPEC_CONTENT),
+      saveBlessed: vi.fn().mockResolvedValue(undefined),
+      askWithTimeout,
+    });
+
+    await startWatch('/repo', deps);
+    await invokeHandler(HEAD_SHA);
+
+    expect(askWithTimeout).toHaveBeenCalledOnce();
+    const question: string = (askWithTimeout as Mock).mock.calls[0][0];
+    expect(question).toContain('it will be blessed on PASS');
   });
 });

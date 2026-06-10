@@ -22,6 +22,7 @@ import {
 import { ensureAgentInstructions, ensurePromptHook } from './onboard.js';
 import { loadState, saveState, currentHead } from './state.js';
 import { watchCommits } from './watcher.js';
+import { changedFiles, fileAtRef } from './worktree.js';
 import { verifyDelta } from './conductor.js';
 import { appendHistoryLine } from './history.js';
 import { startWatch } from './watch.js';
@@ -331,6 +332,9 @@ export function makeProgram(
         // reasoning to the verifier. Worker's CLI is guaranteed installed.
         makeDistill: (agent) => makeDistiller(agent),
         loadBlessed,
+        changedFiles,
+        fileAtRef,
+        saveBlessed,
       };
 
       const watcher = await startWatchImpl(repoDir, deps);
