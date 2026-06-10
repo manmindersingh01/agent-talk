@@ -57,7 +57,9 @@ export function summarizeAgentLine(agent: string, raw: string): string | null {
       const b = block as Record<string, unknown>;
       if (b['type'] === 'text') {
         const text = String(b['text'] ?? '');
-        parts.push(text.length > 120 ? text.slice(0, 120) : text);
+        if (text) {
+          parts.push(text.length > 120 ? text.slice(0, 120) : text);
+        }
       } else if (b['type'] === 'tool_use') {
         const name = String(b['name'] ?? '');
         const input = (b['input'] ?? {}) as Record<string, unknown>;

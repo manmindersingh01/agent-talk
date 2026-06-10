@@ -40,6 +40,11 @@ describe('summarizeAgentLine', () => {
     expect(result).toHaveLength(120);
   });
 
+  it('returns null for an assistant message with an empty text block', () => {
+    const raw = JSON.stringify({ type: 'assistant', message: { content: [{ type: 'text' }] } });
+    expect(summarizeAgentLine('claude', raw)).toBeNull();
+  });
+
   it('handles claude assistant message with tool_use block', () => {
     const raw = JSON.stringify({
       type: 'assistant',

@@ -16,7 +16,13 @@ const realSpawn: Spawn = (file, args, opts) => {
     const feed = (chunk: Buffer | string) => {
       for (const line of chunk.toString().split('\n')) {
         const l = line.trim();
-        if (l) opts.onOutput!(l);
+        if (l) {
+          try {
+            opts.onOutput!(l);
+          } catch {
+            // display-only; never crash the run
+          }
+        }
       }
     };
     child.stdout?.on('data', feed);
