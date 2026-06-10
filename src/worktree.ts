@@ -30,6 +30,7 @@ export async function createWorktree(repoDir: string, label: string, ref = 'HEAD
  * This reads committed work, not the staging area.
  */
 export async function captureRangeDiff(repoDir: string, baseRef: string, headRef: string): Promise<Diff> {
+  // Safe: execa uses argv[], not a shell; git rejects 'sha..--flag' as an invalid revision rather than parsing it as an option.
   const { stdout } = await git(repoDir, ['diff', `${baseRef}..${headRef}`]);
   return { patch: stdout, isEmpty: stdout.trim() === '' };
 }
@@ -39,6 +40,7 @@ export async function captureRangeDiff(repoDir: string, baseRef: string, headRef
  * Note: git log outputs newest-first; we reverse to chronological order.
  */
 export async function commitSubjects(repoDir: string, baseRef: string, headRef: string): Promise<string[]> {
+  // Safe: execa uses argv[], not a shell; git rejects 'sha..--flag' as an invalid revision rather than parsing it as an option.
   const { stdout } = await git(repoDir, ['log', '--format=%s', `${baseRef}..${headRef}`]);
   const lines = stdout.trim() === '' ? [] : stdout.trim().split('\n').map((s) => s.trim()).filter(Boolean);
   return lines.reverse();

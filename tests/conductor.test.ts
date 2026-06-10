@@ -163,6 +163,7 @@ describe('conductor.verifyDelta', () => {
 
     // Events in order
     const phases: RunPhase[] = events.map((e) => e.phase);
+    expect(phases).toEqual(['diff-captured', 'contract-compiled', 'worktree-verify', 'adversary-verify', 'verdict', 'cleanup']);
     const diffIdx = phases.indexOf('diff-captured');
     const contractIdx = phases.indexOf('contract-compiled');
     const wtIdx = phases.indexOf('worktree-verify');
@@ -219,6 +220,19 @@ describe('conductor.verifyDelta', () => {
     const phases = events.map((e) => e.phase);
     expect(phases).toContain('cleanup');
     expect(phases).not.toContain('worktree-verify');
+  });
+
+  it('propagates invalid-ref errors without emitting cleanup (no worktree was created)', async () => {
+    const repo = await makeTempRepo(); repos.push(repo);
+    const events: string[] = [];
+    await expect(verifyDelta({
+      repoDir: repo,
+      baseRef: 'not-a-ref',
+      headRef: 'HEAD',
+      adversary: new FakeAdapter(),
+      onEvent: (e) => events.push(e.phase),
+    })).rejects.toThrow();
+    expect(events).not.toContain('cleanup');
   });
 });
 
