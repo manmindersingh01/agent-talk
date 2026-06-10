@@ -52,7 +52,7 @@ tests/
 - Create: `package.json`, `tsconfig.json`, `vitest.config.ts`, `.gitignore`
 - Test: `tests/smoke.test.ts`
 
-- [ ] **Step 1: Write the failing smoke test**
+- [x] **Step 1: Write the failing smoke test**
 
 Create `tests/smoke.test.ts`:
 
@@ -67,12 +67,12 @@ describe('toolchain', () => {
 });
 ```
 
-- [ ] **Step 2: Run it to verify it fails (no toolchain yet)**
+- [x] **Step 2: Run it to verify it fails (no toolchain yet)**
 
 Run: `npx vitest run`
 Expected: FAIL — `vitest: command not found` / no `package.json`.
 
-- [ ] **Step 3: Create `package.json`**
+- [x] **Step 3: Create `package.json`**
 
 ```json
 {
@@ -102,7 +102,7 @@ Expected: FAIL — `vitest: command not found` / no `package.json`.
 }
 ```
 
-- [ ] **Step 4: Create `tsconfig.json`**
+- [x] **Step 4: Create `tsconfig.json`**
 
 ```json
 {
@@ -122,7 +122,7 @@ Expected: FAIL — `vitest: command not found` / no `package.json`.
 }
 ```
 
-- [ ] **Step 5: Create `vitest.config.ts`**
+- [x] **Step 5: Create `vitest.config.ts`**
 
 ```ts
 import { defineConfig } from 'vitest/config';
@@ -136,7 +136,7 @@ export default defineConfig({
 });
 ```
 
-- [ ] **Step 6: Create `.gitignore`**
+- [x] **Step 6: Create `.gitignore`**
 
 ```
 node_modules/
@@ -146,12 +146,12 @@ tribunal/
 *.tsbuildinfo
 ```
 
-- [ ] **Step 7: Install and run the smoke test**
+- [x] **Step 7: Install and run the smoke test**
 
 Run: `npm install && npx vitest run`
 Expected: PASS — 1 test passes (`toolchain > runs typescript tests`).
 
-- [ ] **Step 8: Commit**
+- [x] **Step 8: Commit**
 
 ```bash
 git add package.json tsconfig.json vitest.config.ts .gitignore tests/smoke.test.ts package-lock.json
@@ -167,7 +167,7 @@ git commit -m "chore: scaffold tribunal (ts, vitest, execa, zod)"
 
 (Pure type declarations — no runtime behavior, so no standalone test; exercised by every later task. The compiler is the test.)
 
-- [ ] **Step 1: Create `src/types.ts`**
+- [x] **Step 1: Create `src/types.ts`**
 
 ```ts
 /** A single user instruction to implement and verify. */
@@ -202,12 +202,12 @@ export interface AgentAdapter {
 }
 ```
 
-- [ ] **Step 2: Verify it compiles**
+- [x] **Step 2: Verify it compiles**
 
 Run: `npx tsc -p tsconfig.json --noEmit`
 Expected: PASS — no type errors.
 
-- [ ] **Step 3: Commit**
+- [x] **Step 3: Commit**
 
 ```bash
 git add src/types.ts
@@ -222,7 +222,7 @@ git commit -m "feat: core domain types (Instruction, Contract, Diff, AgentAdapte
 - Create: `src/protocol.ts`
 - Test: `tests/protocol.test.ts`
 
-- [ ] **Step 1: Write the failing test**
+- [x] **Step 1: Write the failing test**
 
 Create `tests/protocol.test.ts`:
 
@@ -288,12 +288,12 @@ describe('protocol', () => {
 });
 ```
 
-- [ ] **Step 2: Run it to verify it fails**
+- [x] **Step 2: Run it to verify it fails**
 
 Run: `npx vitest run tests/protocol.test.ts`
 Expected: FAIL — cannot resolve `../src/protocol.js`.
 
-- [ ] **Step 3: Create `src/protocol.ts`**
+- [x] **Step 3: Create `src/protocol.ts`**
 
 ```ts
 import { promises as fs } from 'node:fs';
@@ -352,12 +352,12 @@ export async function loadVerdict(worktreeDir: string): Promise<Verdict> {
 }
 ```
 
-- [ ] **Step 4: Run the tests to verify they pass**
+- [x] **Step 4: Run the tests to verify they pass**
 
 Run: `npx vitest run tests/protocol.test.ts`
 Expected: PASS — all 6 protocol tests pass.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add src/protocol.ts tests/protocol.test.ts
@@ -372,7 +372,7 @@ git commit -m "feat: on-disk protocol — verdict schema, tribunal/ paths, verif
 - Create: `src/contract.ts`
 - Test: `tests/contract.test.ts`
 
-- [ ] **Step 1: Write the failing test**
+- [x] **Step 1: Write the failing test**
 
 Create `tests/contract.test.ts`:
 
@@ -397,12 +397,12 @@ describe('compileContract', () => {
 });
 ```
 
-- [ ] **Step 2: Run it to verify it fails**
+- [x] **Step 2: Run it to verify it fails**
 
 Run: `npx vitest run tests/contract.test.ts`
 Expected: FAIL — cannot resolve `../src/contract.js`.
 
-- [ ] **Step 3: Create `src/contract.ts`**
+- [x] **Step 3: Create `src/contract.ts`**
 
 ```ts
 import type { Contract, Instruction } from './types.js';
@@ -420,12 +420,12 @@ export function compileContract(instruction: Instruction): Contract {
 }
 ```
 
-- [ ] **Step 4: Run the tests to verify they pass**
+- [x] **Step 4: Run the tests to verify they pass**
 
 Run: `npx vitest run tests/contract.test.ts`
 Expected: PASS — 3 tests pass.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add src/contract.ts tests/contract.test.ts
@@ -440,7 +440,7 @@ git commit -m "feat: trivial contract compiler (skeleton)"
 - Create: `src/worktree.ts`, `tests/helpers/tempRepo.ts`
 - Test: `tests/worktree.test.ts`
 
-- [ ] **Step 1: Create the temp-repo test helper**
+- [x] **Step 1: Create the temp-repo test helper**
 
 Create `tests/helpers/tempRepo.ts`:
 
@@ -470,7 +470,7 @@ export async function cleanup(dir: string): Promise<void> {
 }
 ```
 
-- [ ] **Step 2: Write the failing test**
+- [x] **Step 2: Write the failing test**
 
 Create `tests/worktree.test.ts`:
 
@@ -521,12 +521,12 @@ describe('worktree', () => {
 });
 ```
 
-- [ ] **Step 3: Run it to verify it fails**
+- [x] **Step 3: Run it to verify it fails**
 
 Run: `npx vitest run tests/worktree.test.ts`
 Expected: FAIL — cannot resolve `../src/worktree.js`.
 
-- [ ] **Step 4: Create `src/worktree.ts`**
+- [x] **Step 4: Create `src/worktree.ts`**
 
 ```ts
 import { promises as fs } from 'node:fs';
@@ -572,12 +572,12 @@ export async function removeWorktree(repoDir: string, wt: Worktree): Promise<voi
 }
 ```
 
-- [ ] **Step 5: Run the tests to verify they pass**
+- [x] **Step 5: Run the tests to verify they pass**
 
 Run: `npx vitest run tests/worktree.test.ts`
 Expected: PASS — 4 tests pass.
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git add src/worktree.ts tests/helpers/tempRepo.ts tests/worktree.test.ts
@@ -592,7 +592,7 @@ git commit -m "feat: git worktree helpers (create, capture diff, remove)"
 - Create: `src/adapters/fake.ts`
 - Test: `tests/fake.test.ts`
 
-- [ ] **Step 1: Write the failing test**
+- [x] **Step 1: Write the failing test**
 
 Create `tests/fake.test.ts`:
 
@@ -648,12 +648,12 @@ describe('FakeAdapter', () => {
 });
 ```
 
-- [ ] **Step 2: Run it to verify it fails**
+- [x] **Step 2: Run it to verify it fails**
 
 Run: `npx vitest run tests/fake.test.ts`
 Expected: FAIL — cannot resolve `../src/adapters/fake.js`.
 
-- [ ] **Step 3: Create `src/adapters/fake.ts`**
+- [x] **Step 3: Create `src/adapters/fake.ts`**
 
 ```ts
 import { promises as fs } from 'node:fs';
@@ -697,12 +697,12 @@ export class FakeAdapter implements AgentAdapter {
 }
 ```
 
-- [ ] **Step 4: Run the tests to verify they pass**
+- [x] **Step 4: Run the tests to verify they pass**
 
 Run: `npx vitest run tests/fake.test.ts`
 Expected: PASS — 4 tests pass.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add src/adapters/fake.ts tests/fake.test.ts
@@ -717,7 +717,7 @@ git commit -m "test: FakeAdapter for unit-testing the conductor without API call
 - Create: `src/conductor.ts`
 - Test: `tests/conductor.test.ts`
 
-- [ ] **Step 1: Write the failing test (end-to-end with fakes)**
+- [x] **Step 1: Write the failing test (end-to-end with fakes)**
 
 Create `tests/conductor.test.ts`:
 
@@ -770,12 +770,12 @@ describe('conductor.run', () => {
 });
 ```
 
-- [ ] **Step 2: Run it to verify it fails**
+- [x] **Step 2: Run it to verify it fails**
 
 Run: `npx vitest run tests/conductor.test.ts`
 Expected: FAIL — cannot resolve `../src/conductor.js`.
 
-- [ ] **Step 3: Create `src/conductor.ts`**
+- [x] **Step 3: Create `src/conductor.ts`**
 
 ```ts
 import { compileContract } from './contract.js';
@@ -831,17 +831,17 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
 }
 ```
 
-- [ ] **Step 4: Run the tests to verify they pass**
+- [x] **Step 4: Run the tests to verify they pass**
 
 Run: `npx vitest run tests/conductor.test.ts`
 Expected: PASS — 3 tests pass.
 
-- [ ] **Step 5: Run the full suite**
+- [x] **Step 5: Run the full suite**
 
 Run: `npm test`
 Expected: PASS — all tests across all files green.
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git add src/conductor.ts tests/conductor.test.ts
@@ -856,7 +856,7 @@ git commit -m "feat: conductor pipeline — worktree -> diff -> contract -> veri
 - Create: `src/cli.ts`, `src/bin.ts`
 - Test: `tests/cli.test.ts`
 
-- [ ] **Step 1: Write the failing test**
+- [x] **Step 1: Write the failing test**
 
 Create `tests/cli.test.ts`:
 
@@ -888,12 +888,12 @@ describe('cli', () => {
 });
 ```
 
-- [ ] **Step 2: Run it to verify it fails**
+- [x] **Step 2: Run it to verify it fails**
 
 Run: `npx vitest run tests/cli.test.ts`
 Expected: FAIL — cannot resolve `../src/cli.js`.
 
-- [ ] **Step 3: Create `src/cli.ts`**
+- [x] **Step 3: Create `src/cli.ts`**
 
 ```ts
 import { Command } from 'commander';
@@ -935,7 +935,7 @@ export function makeProgram(runImpl: RunFn = defaultRun): Command {
 }
 ```
 
-- [ ] **Step 4: Create `src/bin.ts`**
+- [x] **Step 4: Create `src/bin.ts`**
 
 ```ts
 #!/usr/bin/env node
@@ -949,14 +949,14 @@ makeProgram()
   });
 ```
 
-- [ ] **Step 5: Run the test to verify it passes**
+- [x] **Step 5: Run the test to verify it passes**
 
 Run: `npx vitest run tests/cli.test.ts`
 Expected: PASS — 1 test passes. (Depends on Task 9's adapter files existing; if running tasks in order, complete Task 9 first or stub the adapter classes. See note below.)
 
 > **Ordering note:** `cli.ts` imports `ClaudeAdapter`/`CodexAdapter` from Task 9. If executing strictly in order, create the two adapter files from Task 9 *before* running this step. The test only reads their `.name`, so the adapters need only be constructible.
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git add src/cli.ts src/bin.ts tests/cli.test.ts
@@ -971,7 +971,7 @@ git commit -m "feat: tribunal CLI (`run` command) with injectable run impl"
 - Create: `src/adapters/claude.ts`, `src/adapters/codex.ts`
 - Test: `tests/adapters.test.ts`
 
-- [ ] **Step 1: Write the failing test (argv construction + spawn invocation, no real CLI)**
+- [x] **Step 1: Write the failing test (argv construction + spawn invocation, no real CLI)**
 
 Create `tests/adapters.test.ts`:
 
@@ -1036,12 +1036,12 @@ describe('CodexAdapter', () => {
 });
 ```
 
-- [ ] **Step 2: Run it to verify it fails**
+- [x] **Step 2: Run it to verify it fails**
 
 Run: `npx vitest run tests/adapters.test.ts`
 Expected: FAIL — cannot resolve `../src/adapters/claude.js`.
 
-- [ ] **Step 3: Create `src/adapters/claude.ts`**
+- [x] **Step 3: Create `src/adapters/claude.ts`**
 
 ```ts
 import { execa } from 'execa';
@@ -1085,7 +1085,7 @@ export class ClaudeAdapter implements AgentAdapter {
 }
 ```
 
-- [ ] **Step 4: Create `src/adapters/codex.ts`**
+- [x] **Step 4: Create `src/adapters/codex.ts`**
 
 ```ts
 import { execa } from 'execa';
@@ -1128,17 +1128,17 @@ export class CodexAdapter implements AgentAdapter {
 }
 ```
 
-- [ ] **Step 5: Run the tests to verify they pass**
+- [x] **Step 5: Run the tests to verify they pass**
 
 Run: `npx vitest run tests/adapters.test.ts`
 Expected: PASS — 3 tests pass.
 
-- [ ] **Step 6: Run the full suite + typecheck**
+- [x] **Step 6: Run the full suite + typecheck**
 
 Run: `npm test && npx tsc -p tsconfig.json --noEmit`
 Expected: PASS — all tests green, no type errors.
 
-- [ ] **Step 7: Commit**
+- [x] **Step 7: Commit**
 
 ```bash
 git add src/adapters/claude.ts src/adapters/codex.ts tests/adapters.test.ts
@@ -1155,12 +1155,12 @@ git commit -m "feat: real Claude Code + Codex adapters with injectable spawn"
 
 This task proves the *real* headless-driving path on an actual repo. It is **manual** (needs the two CLIs installed + credentials; burns tokens) and is **not** part of `npm test`.
 
-- [ ] **Step 1: Build the binary**
+- [x] **Step 1: Build the binary**
 
 Run: `npm run build`
 Expected: PASS — `dist/bin.js` and friends emitted, no errors.
 
-- [ ] **Step 2: Create `README.md`**
+- [x] **Step 2: Create `README.md`**
 
 ````markdown
 # Tribunal (walking skeleton)
@@ -1202,7 +1202,7 @@ tests, real two-tier contract, selective gating, onboarding. See
 `docs/superpowers/specs/2026-06-10-cross-vendor-verification-gate-design.md`.
 ````
 
-- [ ] **Step 3: Run the manual smoke test**
+- [x] **Step 3: Run the manual smoke test**
 
 Run the commands in the README's "Manual smoke test" section against `/tmp/demo`.
 Expected: a worktree is created, `claude` runs headless and edits files, `codex` runs headless and writes `tribunal/verdict.json`, and the CLI prints `✅ VERIFIED — ready to review`. Worktrees are removed afterward (`git -C /tmp/demo worktree list` shows only the main tree).
@@ -1210,7 +1210,7 @@ Expected: a worktree is created, `claude` runs headless and edits files, `codex`
 > **If it hangs:** a process alive past a reasonable wall-clock = blocked on an approval prompt = a flag-triple bug (spec §11). Note which CLI hung; hardening timeouts + INFRA-vs-OBJECTION classification is sub-plan #2. **Do not** paper over it by parsing stdout.
 > **If the diff is empty:** the agent ran read-only — a missing sandbox/permission flag. That correctly raises `EmptyDiffError`.
 
-- [ ] **Step 4: Commit**
+- [x] **Step 4: Commit**
 
 ```bash
 git add README.md dist
