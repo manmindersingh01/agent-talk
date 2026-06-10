@@ -16,7 +16,11 @@ import {
 
 export type RunFn = (opts: RunOptions) => Promise<RunOutcome>;
 
-/** Injectable asker for interactive prompts — tests inject a fake; default uses stdin/stdout. */
+/**
+ * Injectable asker for interactive prompts — tests inject a fake; default uses stdin/stdout.
+ * Convention: the asker returns the raw user input ('' on plain Enter); defaultValue is display-only,
+ * applied by the caller.
+ */
 export type AskFn = (question: string, defaultValue: string) => Promise<string>;
 
 /**
@@ -122,7 +126,7 @@ export function makeProgram(runImpl: RunFn = defaultRun, ask: AskFn = makeDefaul
       if (worker !== observer) {
         console.log(`✅ worker=${worker} observer=${observer} — independent vendors`);
       } else {
-        console.log(`⚠️  worker and observer are the same vendor — independence is zero; this gate is weak`);
+        console.warn(`⚠️  worker and observer are the same vendor — independence is zero; this gate is weak`);
       }
 
       await saveConfig(repoDir, { worker, observer });

@@ -146,5 +146,14 @@ describe('config module', () => {
       const modified = await ensureTribunalIgnored(tmpDir);
       expect(modified).toBe(false);
     });
+
+    it('does not glue .tribunal/ onto the last line when file has no trailing newline', async () => {
+      const gitignorePath = path.join(tmpDir, '.gitignore');
+      await fs.writeFile(gitignorePath, 'node_modules/', 'utf8');
+      const modified = await ensureTribunalIgnored(tmpDir);
+      expect(modified).toBe(true);
+      const content = await fs.readFile(gitignorePath, 'utf8');
+      expect(content).toBe('node_modules/\n.tribunal/\n');
+    });
   });
 });

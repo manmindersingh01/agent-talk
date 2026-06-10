@@ -165,15 +165,15 @@ describe('cli', () => {
     it('prints same vendor warning when worker and observer are the same', async () => {
       tmpDir = await makeTmpDir();
       const noAsk: AskFn = async () => { throw new Error('should not be called'); };
-      const logs: string[] = [];
-      const spy = vi.spyOn(console, 'log').mockImplementation((msg: string) => { logs.push(msg); });
+      const warnings: string[] = [];
+      const spy = vi.spyOn(console, 'warn').mockImplementation((msg: string) => { warnings.push(msg); });
       try {
         const program = makeProgram(undefined, noAsk);
         await program.parseAsync(['node', 'tribunal', 'init', '--repo', tmpDir, '--worker', 'claude', '--observer', 'claude']);
       } finally {
         spy.mockRestore();
       }
-      expect(logs.join('\n')).toMatch(/same vendor/i);
+      expect(warnings.join('\n')).toMatch(/same vendor/i);
     });
 
     it('rejects after 3 invalid answers from ask and throws', async () => {

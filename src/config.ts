@@ -40,7 +40,11 @@ export async function loadConfig(repoDir: string): Promise<Config | null> {
   } catch (cause) {
     throw new Error(`config.json is not valid JSON at ${filePath}`, { cause });
   }
-  return ConfigSchema.parse(json);
+  try {
+    return ConfigSchema.parse(json);
+  } catch (cause) {
+    throw new Error(`config.json has invalid schema at ${filePath}`, { cause });
+  }
 }
 
 export async function saveConfig(repoDir: string, config: Config): Promise<void> {
