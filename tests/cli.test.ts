@@ -1,6 +1,16 @@
-import { describe, it, expect, vi } from 'vitest';
-import { makeProgram, type RunFn } from '../src/cli.js';
+import { describe, it, expect, vi, afterEach } from 'vitest';
+import { promises as fs } from 'node:fs';
+import path from 'node:path';
+import os from 'node:os';
+import { randomUUID } from 'node:crypto';
+import { makeProgram, type RunFn, type AskFn } from '../src/cli.js';
 import type { RunOptions, RunOutcome } from '../src/conductor.js';
+import { configPath, loadConfig } from '../src/config.js';
+
+function makeTmpDir(): Promise<string> {
+  const dir = path.join(os.tmpdir(), `tribunal-cli-test-${randomUUID().slice(0, 8)}`);
+  return fs.mkdir(dir, { recursive: true }).then(() => dir);
+}
 
 describe('cli', () => {
   it('parses `run <instruction> --repo` and calls the injected run impl', async () => {
@@ -88,5 +98,92 @@ describe('cli', () => {
     expect(calls[0].primary.name).toBe('claude-code');
     expect(calls[0].adversary.name).toBe('claude-code');
     expect(warnings.join('\n')).toContain('same vendor');
+  });
+
+  describe('init command', () => {
+    let tmpDir: string;
+    afterEach(async () => {
+      if (tmpDir) await fs.rm(tmpDir, { recursive: true, force: true });
+    });
+
+    it('writes config when --worker and --observer flags are provided (no prompts)', async () => {
+      tmpDir = await makeTmpDir();
+      // ask fn that throws if called — flags should bypass prompting
+      const noAsk: AskFn = async () => { throw new Error('ask should not be called when flags provided'); };
+      const logs: string[] = [];
+      const spy = vi.spyOn(console, 'log').mockImplementation((msg: string) => { logs.push(msg); });
+      try {
+        const program = makeProgram(undefined, noAsk);
+        await program.parseAsync(['node', 'tribunal', 'init', '--repo', tmpDir, '--worker', 'codex', '--observer', 'claude']);
+      } finally {
+        spy.mockRestore();
+      }
+      const config = await loadConfig(tmpDir);
+      expect(config).toEqual({ worker: 'codex', observer: 'claude' });
+      // gitignore should be updated
+      const gitignore = await fs.readFile(path.join(tmpDir, '.gitignore'), 'utf8');
+      expect(gitignore).toContain('.tribunal/');
+      // independence line: different vendors
+      expect(logs.join('\n')).toMatch(/independent vendors/i);
+    });
+
+    it('prints config saved message with the correct path', async () => {
+      tmpDir = await makeTmpDir();
+      const noAsk: AskFn = async () => { throw new Error('should not be called'); };
+      const logs: string[] = [];
+      const spy = vi.spyOn(console, 'log').mockImplementation((msg: string) => { logs.push(msg); });
+      try {
+        const program = makeProgram(undefined, noAsk);
+        await program.parseAsync(['node', 'tribunal', 'init', '--repo', tmpDir, '--worker', 'claude', '--observer', 'codex']);
+      } finally {
+        spy.mockRestore();
+      }
+      expect(logs.join('\n')).toContain(configPath(tmpDir));
+    });
+
+    it('uses default worker=claude and observer=codex when ask returns empty string', async () => {
+      tmpDir = await makeTmpDir();
+      const answers: string[] = [];
+      // empty string answer → default
+      const fakeAsk: AskFn = async (_q, _def) => {
+        answers.push(_q);
+        return '';
+      };
+      const logs: string[] = [];
+      const spy = vi.spyOn(console, 'log').mockImplementation((msg: string) => { logs.push(msg); });
+      try {
+        const program = makeProgram(undefined, fakeAsk);
+        await program.parseAsync(['node', 'tribunal', 'init', '--repo', tmpDir]);
+      } finally {
+        spy.mockRestore();
+      }
+      const config = await loadConfig(tmpDir);
+      expect(config).toEqual({ worker: 'claude', observer: 'codex' });
+      expect(answers).toHaveLength(2); // prompted for both
+    });
+
+    it('prints same vendor warning when worker and observer are the same', async () => {
+      tmpDir = await makeTmpDir();
+      const noAsk: AskFn = async () => { throw new Error('should not be called'); };
+      const logs: string[] = [];
+      const spy = vi.spyOn(console, 'log').mockImplementation((msg: string) => { logs.push(msg); });
+      try {
+        const program = makeProgram(undefined, noAsk);
+        await program.parseAsync(['node', 'tribunal', 'init', '--repo', tmpDir, '--worker', 'claude', '--observer', 'claude']);
+      } finally {
+        spy.mockRestore();
+      }
+      expect(logs.join('\n')).toMatch(/same vendor/i);
+    });
+
+    it('rejects after 3 invalid answers from ask and throws', async () => {
+      tmpDir = await makeTmpDir();
+      // always returns 'gemini' — invalid every time
+      const badAsk: AskFn = async () => 'gemini';
+      const program = makeProgram(undefined, badAsk);
+      await expect(
+        program.parseAsync(['node', 'tribunal', 'init', '--repo', tmpDir]),
+      ).rejects.toThrow(/invalid|choice/i);
+    });
   });
 });

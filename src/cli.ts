@@ -1,12 +1,23 @@
 import { Command, Option } from 'commander';
+import { createInterface } from 'node:readline/promises';
 import { run as defaultRun } from './conductor.js';
 import type { RunOptions, RunOutcome } from './conductor.js';
 import { ClaudeAdapter } from './adapters/claude.js';
 import { CodexAdapter } from './adapters/codex.js';
 import { makeConsoleUi } from './ui.js';
 import type { AgentAdapter } from './types.js';
+import {
+  AgentNameSchema,
+  type AgentName,
+  configPath,
+  saveConfig,
+  ensureTribunalIgnored,
+} from './config.js';
 
 export type RunFn = (opts: RunOptions) => Promise<RunOutcome>;
+
+/** Injectable asker for interactive prompts — tests inject a fake; default uses stdin/stdout. */
+export type AskFn = (question: string, defaultValue: string) => Promise<string>;
 
 /**
  * Agent factories. Each key maps to a factory that accepts an onOutput sink and
@@ -18,7 +29,40 @@ const AGENTS: Record<string, (onOutput: (line: string) => void) => AgentAdapter>
   codex: (onOutput) => new CodexAdapter(undefined, onOutput),
 };
 
-export function makeProgram(runImpl: RunFn = defaultRun): Command {
+function makeDefaultAsk(): AskFn {
+  return async (question: string, defaultValue: string): Promise<string> => {
+    const rl = createInterface({ input: process.stdin, output: process.stdout });
+    try {
+      return await rl.question(question);
+    } finally {
+      rl.close();
+    }
+  };
+}
+
+async function promptAgent(
+  role: string,
+  defaultValue: AgentName,
+  ask: AskFn,
+): Promise<AgentName> {
+  const choices = ['claude', 'codex'];
+  const prompt = `${role} (${choices.join('|')}) [${defaultValue}]: `;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const raw = await ask(prompt, defaultValue);
+    const answer = raw.trim() === '' ? defaultValue : raw.trim();
+    const result = AgentNameSchema.safeParse(answer);
+    if (result.success) return result.data;
+    // Last attempt — throw
+    if (attempt === 2) {
+      throw new Error(`invalid choice '${answer}' for ${role} — must be one of ${choices.join(', ')}`);
+    }
+    console.log(`  invalid choice '${answer}' — please enter ${choices.join(' or ')}`);
+  }
+  // unreachable but TypeScript needs it
+  throw new Error('unreachable');
+}
+
+export function makeProgram(runImpl: RunFn = defaultRun, ask: AskFn = makeDefaultAsk()): Command {
   const program = new Command();
   program
     .name('tribunal')
@@ -53,6 +97,42 @@ export function makeProgram(runImpl: RunFn = defaultRun): Command {
         const o = outcome.verdict.objection;
         console.log(`⚠️  OBJECTION [${o.class}]: ${o.evidence}`);
       }
+    });
+
+  program
+    .command('init')
+    .description('Initialise .tribunal/config.json in the target repo with worker/observer profiles')
+    .option('--repo <dir>', 'target repo directory', process.cwd())
+    .addOption(new Option('--worker <agent>', 'agent that implements changes').choices(['claude', 'codex']))
+    .addOption(new Option('--observer <agent>', 'agent that verifies changes').choices(['claude', 'codex']))
+    .action(async (options: { repo: string; worker?: string; observer?: string }) => {
+      const repoDir = options.repo;
+
+      // Resolve worker: flag → prompt
+      const worker: AgentName = options.worker
+        ? AgentNameSchema.parse(options.worker)
+        : await promptAgent('worker', 'claude', ask);
+
+      // Resolve observer: flag → prompt
+      const observer: AgentName = options.observer
+        ? AgentNameSchema.parse(options.observer)
+        : await promptAgent('observer', 'codex', ask);
+
+      // Independence check
+      if (worker !== observer) {
+        console.log(`✅ worker=${worker} observer=${observer} — independent vendors`);
+      } else {
+        console.log(`⚠️  worker and observer are the same vendor — independence is zero; this gate is weak`);
+      }
+
+      await saveConfig(repoDir, { worker, observer });
+
+      const modified = await ensureTribunalIgnored(repoDir);
+      if (modified) {
+        console.log('added .tribunal/ to .gitignore');
+      }
+
+      console.log(`config saved to ${configPath(repoDir)}`);
     });
 
   return program;

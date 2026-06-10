@@ -1,0 +1,150 @@
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { promises as fs } from 'node:fs';
+import path from 'node:path';
+import os from 'node:os';
+import { randomUUID } from 'node:crypto';
+import {
+  AgentNameSchema,
+  ConfigSchema,
+  TRIBUNAL_LOCAL_DIR,
+  configPath,
+  loadConfig,
+  saveConfig,
+  ensureTribunalIgnored,
+} from '../src/config.js';
+
+function makeTmpDir(): Promise<string> {
+  const dir = path.join(os.tmpdir(), `tribunal-config-test-${randomUUID().slice(0, 8)}`);
+  return fs.mkdir(dir, { recursive: true }).then(() => dir);
+}
+
+async function removeTmpDir(dir: string): Promise<void> {
+  await fs.rm(dir, { recursive: true, force: true });
+}
+
+describe('config module', () => {
+  let tmpDir: string;
+
+  beforeEach(async () => {
+    tmpDir = await makeTmpDir();
+  });
+
+  afterEach(async () => {
+    await removeTmpDir(tmpDir);
+  });
+
+  describe('AgentNameSchema', () => {
+    it('accepts claude', () => {
+      expect(AgentNameSchema.parse('claude')).toBe('claude');
+    });
+
+    it('accepts codex', () => {
+      expect(AgentNameSchema.parse('codex')).toBe('codex');
+    });
+
+    it('rejects unknown agent names', () => {
+      expect(() => AgentNameSchema.parse('gemini')).toThrow();
+    });
+  });
+
+  describe('ConfigSchema', () => {
+    it('accepts valid worker/observer pair', () => {
+      expect(ConfigSchema.parse({ worker: 'claude', observer: 'codex' })).toEqual({
+        worker: 'claude',
+        observer: 'codex',
+      });
+    });
+
+    it('rejects missing fields', () => {
+      expect(() => ConfigSchema.parse({ worker: 'claude' })).toThrow();
+    });
+  });
+
+  describe('TRIBUNAL_LOCAL_DIR', () => {
+    it('is the string .tribunal', () => {
+      expect(TRIBUNAL_LOCAL_DIR).toBe('.tribunal');
+    });
+  });
+
+  describe('configPath', () => {
+    it('returns <repoDir>/.tribunal/config.json', () => {
+      expect(configPath('/some/repo')).toBe('/some/repo/.tribunal/config.json');
+    });
+  });
+
+  describe('saveConfig / loadConfig round-trip', () => {
+    it('saves then loads back the exact config', async () => {
+      const config = { worker: 'claude' as const, observer: 'codex' as const };
+      await saveConfig(tmpDir, config);
+      const loaded = await loadConfig(tmpDir);
+      expect(loaded).toEqual(config);
+    });
+
+    it('writes pretty-printed JSON', async () => {
+      await saveConfig(tmpDir, { worker: 'codex', observer: 'claude' });
+      const raw = await fs.readFile(configPath(tmpDir), 'utf8');
+      // Pretty JSON contains newlines and spaces
+      expect(raw).toContain('\n');
+    });
+  });
+
+  describe('loadConfig', () => {
+    it('returns null when config file does not exist', async () => {
+      const result = await loadConfig(tmpDir);
+      expect(result).toBeNull();
+    });
+
+    it('throws on invalid JSON with a message matching /not valid|invalid/i', async () => {
+      const dir = path.join(tmpDir, TRIBUNAL_LOCAL_DIR);
+      await fs.mkdir(dir, { recursive: true });
+      await fs.writeFile(path.join(dir, 'config.json'), '{ not valid json }', 'utf8');
+      await expect(loadConfig(tmpDir)).rejects.toThrow(/not valid|invalid/i);
+    });
+
+    it('throws on schema-violating JSON (bad agent name)', async () => {
+      const dir = path.join(tmpDir, TRIBUNAL_LOCAL_DIR);
+      await fs.mkdir(dir, { recursive: true });
+      await fs.writeFile(
+        path.join(dir, 'config.json'),
+        JSON.stringify({ worker: 'gemini', observer: 'claude' }),
+        'utf8',
+      );
+      await expect(loadConfig(tmpDir)).rejects.toThrow();
+    });
+  });
+
+  describe('ensureTribunalIgnored', () => {
+    it('creates .gitignore with .tribunal/ line when no .gitignore exists', async () => {
+      const modified = await ensureTribunalIgnored(tmpDir);
+      expect(modified).toBe(true);
+      const content = await fs.readFile(path.join(tmpDir, '.gitignore'), 'utf8');
+      expect(content).toContain('.tribunal/');
+    });
+
+    it('appends .tribunal/ to an existing .gitignore that does not contain it', async () => {
+      await fs.writeFile(path.join(tmpDir, '.gitignore'), 'node_modules/\n.env\n', 'utf8');
+      const modified = await ensureTribunalIgnored(tmpDir);
+      expect(modified).toBe(true);
+      const content = await fs.readFile(path.join(tmpDir, '.gitignore'), 'utf8');
+      expect(content).toContain('.tribunal/');
+      expect(content).toContain('node_modules/');
+    });
+
+    it('is idempotent: second call returns false and does not modify the file', async () => {
+      await ensureTribunalIgnored(tmpDir);
+      const contentAfterFirst = await fs.readFile(path.join(tmpDir, '.gitignore'), 'utf8');
+
+      const modified = await ensureTribunalIgnored(tmpDir);
+      expect(modified).toBe(false);
+
+      const contentAfterSecond = await fs.readFile(path.join(tmpDir, '.gitignore'), 'utf8');
+      expect(contentAfterSecond).toBe(contentAfterFirst);
+    });
+
+    it('does not add .tribunal/ if .tribunal (without slash) already present', async () => {
+      await fs.writeFile(path.join(tmpDir, '.gitignore'), '.tribunal\n', 'utf8');
+      const modified = await ensureTribunalIgnored(tmpDir);
+      expect(modified).toBe(false);
+    });
+  });
+});
