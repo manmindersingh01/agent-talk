@@ -19,7 +19,7 @@ import {
   loadConfig,
 } from './config.js';
 import { ensureAgentInstructions, ensurePromptHook } from './onboard.js';
-import { trackedFiles, changedFiles, fileAtRef, resolveRef, showCommitSummary, createBranch } from './worktree.js';
+import { trackedFiles, changedFiles, fileAtRef, resolveRef, showCommitSummary, createBranch, commitTimeOf } from './worktree.js';
 import { matchSpecFiles, DEFAULT_SPEC_PATTERNS } from './specmatch.js';
 import { saveBlessedFile, loadStandingIntent, saveBlessed } from './blessed.js';
 import { loadState, saveState, currentHead } from './state.js';
@@ -512,6 +512,10 @@ export function makeProgram(
       const repoDir = options.repo;
       const ui = makeConsoleUi();
 
+      // Load config to get workerAgent; if config missing, audit will throw anyway.
+      const cfg = await loadConfig(repoDir);
+      const workerAgent = cfg?.worker ?? 'claude';
+
       const deps: AuditDeps = {
         loadConfig,
         loadCases,
@@ -525,6 +529,11 @@ export function makeProgram(
         out: (s: string) => console.log(s),
         appendHistory: appendHistoryLine,
         resolveRef,
+        makeDistill: (agent) => makeDistiller(agent),
+        loadStandingIntent,
+        loadIntentSince,
+        commitTimeOf,
+        workerAgent,
       };
 
       await runAuditImpl(repoDir, commitish, deps);
@@ -544,6 +553,10 @@ export function makeProgram(
 
       // Build an audit closure pre-wired with real deps so the 'a' action
       // in the review session can re-audit any commit.
+      // Load config upfront for workerAgent (review will error anyway if config missing).
+      const reviewCfg = await loadConfig(repoDir);
+      const reviewWorkerAgent = reviewCfg?.worker ?? 'claude';
+
       const auditDeps: AuditDeps = {
         loadConfig,
         loadCases,
@@ -557,6 +570,11 @@ export function makeProgram(
         out: (s: string) => console.log(s),
         appendHistory: appendHistoryLine,
         resolveRef,
+        makeDistill: (agent) => makeDistiller(agent),
+        loadStandingIntent,
+        loadIntentSince,
+        commitTimeOf,
+        workerAgent: reviewWorkerAgent,
       };
 
       // Session-scoped line-queue ask. rl.question() DISCARDS lines that arrive

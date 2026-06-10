@@ -1369,3 +1369,163 @@ describe('startWatch — multi-file spec lifecycle (Task 4)', () => {
     expect(question2).toContain('spec.md');
   });
 });
+
+// ---------------------------------------------------------------------------
+// Task 1: full-contract checkpoints in watch history records
+// ---------------------------------------------------------------------------
+
+describe('startWatch — Task 1: full-contract checkpoints', () => {
+  const ENTRY_A: IntentEntry = { at: '2026-06-10T10:00:00.000Z', prompt: 'add login page' };
+
+  const TIER1_CONTRACT_FULL = {
+    goal: 'distilled goal',
+    acceptanceCriteria: ['login works', 'session persists'],
+    assumptions: ['JWT tokens'],
+    unresolved: ['token expiry?'],
+  };
+
+  it('PASS record carries full contract including unresolved', async () => {
+    const distillFn: DistillFn = vi.fn().mockResolvedValue(TIER1_CONTRACT_FULL);
+    const historyRecords: unknown[] = [];
+
+    const { deps, invokeHandler } = makeDeps({
+      loadConfig: async () => FAKE_CONFIG_AUTO,
+      loadIntentSince: vi.fn().mockResolvedValue([ENTRY_A]),
+      verifyDelta: vi.fn().mockResolvedValue(PASS_OUTCOME),
+      makeDistill: vi.fn(() => distillFn),
+      appendHistory: async (_repoDir, record) => { historyRecords.push(record); },
+    });
+
+    await startWatch('/repo', deps);
+    await invokeHandler(HEAD_SHA);
+
+    expect(historyRecords).toHaveLength(1);
+    const rec = historyRecords[0] as Record<string, unknown>;
+    expect(rec['contract']).toEqual(TIER1_CONTRACT_FULL);
+  });
+
+  it('OBJECTION record carries full contract', async () => {
+    const distillFn: DistillFn = vi.fn().mockResolvedValue(TIER1_CONTRACT_FULL);
+    const historyRecords: unknown[] = [];
+    const objectionOutcome: VerifyDeltaOutcome = {
+      skipped: false,
+      contract: { goal: 'distilled goal', acceptanceCriteria: ['login works'] },
+      diff: { patch: 'diff --git a/x b/x\n+line', isEmpty: false },
+      verdict: { status: 'OBJECTION', objection: { class: 'real-bug', evidence: 'null pointer' } },
+    };
+
+    const { deps, invokeHandler } = makeDeps({
+      loadConfig: async () => FAKE_CONFIG_AUTO,
+      loadIntentSince: vi.fn().mockResolvedValue([ENTRY_A]),
+      verifyDelta: vi.fn().mockResolvedValue(objectionOutcome),
+      makeDistill: vi.fn(() => distillFn),
+      appendHistory: async (_repoDir, record) => { historyRecords.push(record); },
+    });
+
+    await startWatch('/repo', deps);
+    await invokeHandler(HEAD_SHA);
+
+    expect(historyRecords).toHaveLength(1);
+    const rec = historyRecords[0] as Record<string, unknown>;
+    expect(rec['contract']).toEqual(TIER1_CONTRACT_FULL);
+  });
+
+  it('error record (verifyDelta throws) carries the drafted contract', async () => {
+    const distillFn: DistillFn = vi.fn().mockResolvedValue(TIER1_CONTRACT_FULL);
+    const historyRecords: unknown[] = [];
+
+    const { deps, invokeHandler } = makeDeps({
+      loadConfig: async () => FAKE_CONFIG_AUTO,
+      loadIntentSince: vi.fn().mockResolvedValue([ENTRY_A]),
+      verifyDelta: vi.fn().mockRejectedValue(new Error('agent timed out')),
+      makeDistill: vi.fn(() => distillFn),
+      appendHistory: async (_repoDir, record) => { historyRecords.push(record); },
+    });
+
+    await startWatch('/repo', deps);
+    await invokeHandler(HEAD_SHA);
+
+    expect(historyRecords).toHaveLength(1);
+    const rec = historyRecords[0] as Record<string, unknown>;
+    expect(rec['contract']).toEqual(TIER1_CONTRACT_FULL);
+  });
+
+  it('skip-gate record (skippedByUser=true) does NOT carry contract field', async () => {
+    const historyRecords: unknown[] = [];
+
+    const { deps, invokeHandler } = makeDeps({
+      loadConfig: async () => FAKE_CONFIG, // approval mode
+      loadIntentSince: vi.fn().mockResolvedValue([ENTRY_A]),
+      askWithTimeout: vi.fn().mockResolvedValue('s'), // skip
+      appendHistory: async (_repoDir, record) => { historyRecords.push(record); },
+    });
+
+    await startWatch('/repo', deps);
+    await invokeHandler(HEAD_SHA);
+
+    expect(historyRecords).toHaveLength(1);
+    const rec = historyRecords[0] as Record<string, unknown>;
+    expect(rec['skippedByUser']).toBe(true);
+    expect(rec['contract']).toBeUndefined();
+  });
+
+  it('raw-fallback contract (distill null) is saved in history record', async () => {
+    const historyRecords: unknown[] = [];
+    const nullDistill: DistillFn = vi.fn().mockResolvedValue(null);
+
+    const { deps, invokeHandler } = makeDeps({
+      loadConfig: async () => FAKE_CONFIG_AUTO,
+      loadIntentSince: vi.fn().mockResolvedValue([ENTRY_A]),
+      verifyDelta: vi.fn().mockResolvedValue(PASS_OUTCOME),
+      makeDistill: vi.fn(() => nullDistill),
+      appendHistory: async (_repoDir, record) => { historyRecords.push(record); },
+    });
+
+    await startWatch('/repo', deps);
+    await invokeHandler(HEAD_SHA);
+
+    const rec = historyRecords[0] as Record<string, unknown>;
+    // Raw fallback still produces a contract — it should be persisted
+    expect(rec['contract']).toBeDefined();
+    const c = rec['contract'] as Record<string, unknown>;
+    expect(c['goal']).toContain('add login page');
+  });
+
+  it('user-override contract is saved in history record', async () => {
+    const historyRecords: unknown[] = [];
+
+    const { deps, invokeHandler } = makeDeps({
+      loadConfig: async () => FAKE_CONFIG, // approval mode
+      loadIntentSince: vi.fn().mockResolvedValue([ENTRY_A]),
+      verifyDelta: vi.fn().mockResolvedValue(PASS_OUTCOME),
+      askWithTimeout: vi.fn().mockResolvedValue('do X instead'),
+      appendHistory: async (_repoDir, record) => { historyRecords.push(record); },
+    });
+
+    await startWatch('/repo', deps);
+    await invokeHandler(HEAD_SHA);
+
+    const rec = historyRecords[0] as Record<string, unknown>;
+    expect(rec['contract']).toBeDefined();
+    const c = rec['contract'] as Record<string, unknown>;
+    expect(c['goal']).toBe('do X instead');
+  });
+
+  it('commit-messages fallback (no prompts) → contract absent from history', async () => {
+    const historyRecords: unknown[] = [];
+
+    const { deps, invokeHandler } = makeDeps({
+      loadConfig: async () => FAKE_CONFIG_AUTO,
+      loadIntentSince: vi.fn().mockResolvedValue([]), // no entries
+      verifyDelta: vi.fn().mockResolvedValue(PASS_OUTCOME),
+      appendHistory: async (_repoDir, record) => { historyRecords.push(record); },
+    });
+
+    await startWatch('/repo', deps);
+    await invokeHandler(HEAD_SHA);
+
+    const rec = historyRecords[0] as Record<string, unknown>;
+    // No user-authored contract → no contract field
+    expect(rec['contract']).toBeUndefined();
+  });
+});

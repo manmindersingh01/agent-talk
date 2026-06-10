@@ -194,7 +194,7 @@ export async function startWatch(repoDir: string, deps: WatchDeps): Promise<Watc
         // Empty = accept
         intentConfirmed = true;
       } else if (answer.trim().toLowerCase() === 's') {
-        // Skip this gate entirely
+        // Skip this gate entirely — no contract to record (gate not run)
         out(`▸ gate skipped by user — baseline and intent cursor unchanged`);
         await appendHistory(repoDir, {
           at: new Date().toISOString(),
@@ -256,6 +256,8 @@ export async function startWatch(repoDir: string, deps: WatchDeps): Promise<Watc
         specChanged,
         specBlessed: false,
         specFiles,
+        // Persist the drafted contract (may be null for commit-message fallback path)
+        ...(contract !== null ? { contract } : {}),
       });
       return; // handler must not rethrow — watcher keeps running
     }
@@ -361,6 +363,8 @@ export async function startWatch(repoDir: string, deps: WatchDeps): Promise<Watc
         specChanged,
         specBlessed,
         specFiles,
+        // Persist the contract given to the verifier (undefined when commit-message fallback)
+        ...(contract !== null ? { contract } : {}),
       });
     } else {
       const objection = verdict.objection;
@@ -396,6 +400,8 @@ export async function startWatch(repoDir: string, deps: WatchDeps): Promise<Watc
         specChanged,
         specBlessed: false,
         specFiles,
+        // Persist the contract given to the verifier (undefined when commit-message fallback)
+        ...(contract !== null ? { contract } : {}),
       });
     }
   }, {

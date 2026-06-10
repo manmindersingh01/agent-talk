@@ -3,7 +3,7 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { execa } from 'execa';
 import { makeTempRepo, cleanup } from './helpers/tempRepo.js';
-import { createWorktree, captureDiff, removeWorktree, captureRangeDiff, commitSubjects, changedFiles, fileAtRef, trackedFiles, commitLog, countCommits, resolveRef, showCommitSummary, createBranch, type Worktree } from '../src/worktree.js';
+import { createWorktree, captureDiff, removeWorktree, captureRangeDiff, commitSubjects, changedFiles, fileAtRef, trackedFiles, commitLog, countCommits, resolveRef, showCommitSummary, createBranch, commitTimeOf, type Worktree } from '../src/worktree.js';
 
 const repos: string[] = [];
 const worktrees: Array<{ repo: string; wt: Worktree }> = [];
@@ -364,5 +364,32 @@ describe('createBranch', () => {
     const badSha = 'deadbeefdeadbeefdeadbeefdeadbeefdeadbeef';
 
     await expect(createBranch(repo, 'bad-branch', badSha)).rejects.toThrow();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// commitTimeOf
+// ---------------------------------------------------------------------------
+
+describe('commitTimeOf', () => {
+  it('returns a non-empty ISO 8601 string for a real commit', async () => {
+    const repo = await makeTempRepo(); repos.push(repo);
+    const sha = await commit(repo, 'time test');
+    const result = await commitTimeOf(repo, sha);
+    // ISO 8601 with offset: e.g. 2026-06-11T00:00:00+00:00
+    expect(result).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}/);
+  });
+
+  it('returns a trimmed string (no trailing whitespace)', async () => {
+    const repo = await makeTempRepo(); repos.push(repo);
+    const sha = await commit(repo, 'trim test');
+    const result = await commitTimeOf(repo, sha);
+    expect(result).toBe(result.trim());
+  });
+
+  it('throws for an unknown sha', async () => {
+    const repo = await makeTempRepo(); repos.push(repo);
+    const badSha = 'deadbeefdeadbeefdeadbeefdeadbeefdeadbeef';
+    await expect(commitTimeOf(repo, badSha)).rejects.toThrow();
   });
 });

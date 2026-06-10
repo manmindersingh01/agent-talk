@@ -36,6 +36,13 @@ export interface CaseRecord {
   specFiles?: string[];
   audit?: boolean;
   arbitration?: Arbitration;
+  /** Full contract used during the watch/audit gate — replayed verbatim on re-audit. */
+  contract?: {
+    goal?: string;
+    acceptanceCriteria?: string[];
+    assumptions?: string[];
+    unresolved?: string[];
+  };
   /** Internal: used to detect arbitration lines during fold */
   type?: string;
   /** Internal: ruling on arbitration line */
@@ -63,6 +70,14 @@ const CaseRecordSchema = z
     specBlessed: z.boolean().optional(),
     specFiles: z.array(z.string()).optional(),
     audit: z.boolean().optional(),
+    contract: z
+      .object({
+        goal: z.string().optional(),
+        acceptanceCriteria: z.array(z.string()).optional(),
+        assumptions: z.array(z.string()).optional(),
+        unresolved: z.array(z.string()).optional(),
+      })
+      .optional(),
     // Arbitration lines also land here
     type: z.string().optional(),
     ruling: z.string().optional(),

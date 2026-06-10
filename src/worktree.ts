@@ -202,3 +202,15 @@ export async function showCommitSummary(repoDir: string, sha: string): Promise<s
 export async function createBranch(repoDir: string, name: string, sha: string): Promise<void> {
   await git(repoDir, ['branch', '--', name, sha]);
 }
+
+// ─── commitTimeOf ──────────────────────────────────────────────────────────
+
+/**
+ * Return the committer timestamp of a commit as a trimmed ISO 8601 string.
+ * Uses `git show -s --format=%cI <sha>`.
+ * Throws if the sha is unknown.
+ */
+export async function commitTimeOf(repoDir: string, sha: string): Promise<string> {
+  const { stdout } = await git(repoDir, ['show', '-s', '--format=%cI', sha]);
+  return stdout.trim();
+}
