@@ -3,7 +3,7 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { randomUUID } from 'node:crypto';
-import { makeProgram, type RunFn, type AskFn, type StartWatchFn } from '../src/cli.js';
+import { makeProgram, type RunFn, type AskFn, type StartWatchFn, type LaunchChatFn } from '../src/cli.js';
 import type { RunOptions, RunOutcome } from '../src/conductor.js';
 import { configPath, loadConfig } from '../src/config.js';
 
@@ -203,6 +203,31 @@ describe('cli', () => {
       await expect(
         program.parseAsync(['node', 'tribunal', 'watch', '--repo', tmpDir]),
       ).rejects.toThrow(/tribunal init/i);
+    });
+  });
+
+  describe('chat command', () => {
+    it('routes `chat --repo X` to the injected launchChatImpl with the correct repoDir', async () => {
+      const calls: Array<{ repoDir: string; tribunalBin: string }> = [];
+      const fakeLaunchChat: LaunchChatFn = async (repoDir, tribunalBin, _deps) => {
+        calls.push({ repoDir, tribunalBin });
+      };
+      const program = makeProgram(undefined, undefined, undefined, fakeLaunchChat);
+      await program.parseAsync(['node', 'tribunal', 'chat', '--repo', '/some/repo']);
+      expect(calls).toHaveLength(1);
+      expect(calls[0]!.repoDir).toBe('/some/repo');
+    });
+
+    it('passes tribunalBin derived from process.execPath and process.argv[1]', async () => {
+      const calls: Array<{ repoDir: string; tribunalBin: string }> = [];
+      const fakeLaunchChat: LaunchChatFn = async (repoDir, tribunalBin, _deps) => {
+        calls.push({ repoDir, tribunalBin });
+      };
+      const program = makeProgram(undefined, undefined, undefined, fakeLaunchChat);
+      await program.parseAsync(['node', 'tribunal', 'chat', '--repo', '/my/repo']);
+      // tribunalBin must be a non-empty string containing the executable path
+      expect(calls[0]!.tribunalBin).toBeTruthy();
+      expect(calls[0]!.tribunalBin).toContain(process.execPath);
     });
   });
 });

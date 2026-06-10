@@ -20,9 +20,12 @@ import { verifyDelta } from './conductor.js';
 import { appendHistoryLine } from './history.js';
 import { startWatch } from './watch.js';
 import type { WatchDeps } from './watch.js';
+import { launchChat, makeRealChatDeps } from './chat.js';
+import type { ChatDeps } from './chat.js';
 
 export type RunFn = (opts: RunOptions) => Promise<RunOutcome>;
 export type StartWatchFn = typeof startWatch;
+export type LaunchChatFn = (repoDir: string, tribunalBin: string, deps: ChatDeps) => Promise<void>;
 
 /**
  * Injectable asker for interactive prompts — tests inject a fake; default uses stdin/stdout.
@@ -78,6 +81,7 @@ export function makeProgram(
   runImpl: RunFn = defaultRun,
   ask: AskFn = makeDefaultAsk(),
   startWatchImpl: StartWatchFn = startWatch,
+  launchChatImpl: LaunchChatFn = launchChat,
 ): Command {
   const program = new Command();
   program
@@ -191,6 +195,18 @@ export function makeProgram(
       });
 
       await new Promise<never>(() => { /* never resolves */ });
+    });
+
+  program
+    .command('chat')
+    .description('Launch a tmux split: worker agent pane (left) + tribunal watch pane (right)')
+    .option('--repo <dir>', 'target repo directory', process.cwd())
+    .action(async (options: { repo: string }) => {
+      const repoDir = options.repo;
+      // tribunalBin: derive from the currently-running process so this works for
+      // both `node dist/bin.js` (production) and `tsx src/bin.ts` (dev).
+      const tribunalBin = `${process.execPath} ${process.argv[1]}`;
+      await launchChatImpl(repoDir, tribunalBin, makeRealChatDeps());
     });
 
   return program;
