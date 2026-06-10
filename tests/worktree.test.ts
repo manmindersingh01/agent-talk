@@ -3,7 +3,7 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { execa } from 'execa';
 import { makeTempRepo, cleanup } from './helpers/tempRepo.js';
-import { createWorktree, captureDiff, removeWorktree, captureRangeDiff, commitSubjects, changedFiles, fileAtRef, trackedFiles, commitLog, countCommits, resolveRef, showCommitSummary, createBranch, commitTimeOf, type Worktree } from '../src/worktree.js';
+import { createWorktree, captureDiff, removeWorktree, captureRangeDiff, commitSubjects, changedFiles, fileAtRef, trackedFiles, commitLog, countCommits, resolveRef, showCommitSummary, createBranch, commitTimeOf, dirtyPaths, commitPaths, type Worktree } from '../src/worktree.js';
 
 const repos: string[] = [];
 const worktrees: Array<{ repo: string; wt: Worktree }> = [];
@@ -391,5 +391,82 @@ describe('commitTimeOf', () => {
     const repo = await makeTempRepo(); repos.push(repo);
     const badSha = 'deadbeefdeadbeefdeadbeefdeadbeefdeadbeef';
     await expect(commitTimeOf(repo, badSha)).rejects.toThrow();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// dirtyPaths
+// ---------------------------------------------------------------------------
+
+describe('dirtyPaths', () => {
+  it('returns untracked file in the given paths list', async () => {
+    const repo = await makeTempRepo(); repos.push(repo);
+    // Write an untracked file (not staged or committed)
+    await fs.writeFile(path.join(repo, 'CLAUDE.md'), 'tribunal block\n', 'utf8');
+    const dirty = await dirtyPaths(repo, ['CLAUDE.md', 'AGENTS.md']);
+    expect(dirty).toContain('CLAUDE.md');
+    expect(dirty).not.toContain('AGENTS.md'); // not created → not dirty
+  });
+
+  it('returns modified (staged/dirty) file in the given paths list', async () => {
+    const repo = await makeTempRepo(); repos.push(repo);
+    // Commit the file first
+    await fs.writeFile(path.join(repo, 'CLAUDE.md'), 'original\n', 'utf8');
+    await execa('git', ['-C', repo, 'add', 'CLAUDE.md']);
+    await execa('git', ['-C', repo, 'commit', '-q', '-m', 'add claude md']);
+    // Now modify it (unstaged)
+    await fs.writeFile(path.join(repo, 'CLAUDE.md'), 'modified\n', 'utf8');
+    const dirty = await dirtyPaths(repo, ['CLAUDE.md']);
+    expect(dirty).toContain('CLAUDE.md');
+  });
+
+  it('excludes clean committed files from results', async () => {
+    const repo = await makeTempRepo(); repos.push(repo);
+    // README.md was committed by makeTempRepo and not modified
+    const dirty = await dirtyPaths(repo, ['README.md', 'AGENTS.md']);
+    expect(dirty).not.toContain('README.md');
+    expect(dirty).not.toContain('AGENTS.md');
+  });
+
+  it('returns empty array when all given paths are clean', async () => {
+    const repo = await makeTempRepo(); repos.push(repo);
+    const dirty = await dirtyPaths(repo, ['README.md']);
+    expect(dirty).toHaveLength(0);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// commitPaths
+// ---------------------------------------------------------------------------
+
+describe('commitPaths', () => {
+  it('commits exactly the specified paths and returns a short sha (7 chars)', async () => {
+    const repo = await makeTempRepo(); repos.push(repo);
+    // Write two files — only commit one
+    await fs.writeFile(path.join(repo, 'CLAUDE.md'), 'tribunal block\n', 'utf8');
+    await fs.writeFile(path.join(repo, 'AGENTS.md'), 'agents block\n', 'utf8');
+    const sha = await commitPaths(repo, ['CLAUDE.md'], 'chore: add tribunal verification gate');
+    // sha is a short (7-char) hex string
+    expect(sha).toMatch(/^[0-9a-f]{7}$/);
+  });
+
+  it('git log contains the commit message after commitPaths', async () => {
+    const repo = await makeTempRepo(); repos.push(repo);
+    await fs.writeFile(path.join(repo, 'CLAUDE.md'), 'block\n', 'utf8');
+    await commitPaths(repo, ['CLAUDE.md'], 'chore: add tribunal verification gate');
+    const { stdout } = await execa('git', ['-C', repo, 'log', '--oneline', '-1']);
+    expect(stdout).toContain('chore: add tribunal verification gate');
+  });
+
+  it('only the specified file is in the commit, not other dirty files', async () => {
+    const repo = await makeTempRepo(); repos.push(repo);
+    await fs.writeFile(path.join(repo, 'CLAUDE.md'), 'block\n', 'utf8');
+    await fs.writeFile(path.join(repo, 'AGENTS.md'), 'agents\n', 'utf8');
+    await commitPaths(repo, ['CLAUDE.md'], 'chore: onboard');
+    // AGENTS.md should still be untracked (not in the commit)
+    const { stdout } = await execa('git', ['-C', repo, 'show', '--name-only', '--format=', 'HEAD']);
+    const committedFiles = stdout.trim().split('\n').filter(Boolean);
+    expect(committedFiles).toContain('CLAUDE.md');
+    expect(committedFiles).not.toContain('AGENTS.md');
   });
 });

@@ -1050,4 +1050,240 @@ describe('cli', () => {
       expect(calls[0]!.opts.remote).toBe('origin');
     });
   });
+
+  // ─── init auto-commit ────────────────────────────────────────────────────
+  describe('init auto-commit', () => {
+    let tmpDir: string;
+    afterEach(async () => {
+      if (tmpDir) await fs.rm(tmpDir, { recursive: true, force: true });
+    });
+
+    it('--commit-onboarding commits dirty onboarding files, git log contains chore message', async () => {
+      tmpDir = await makeTempRepo();
+      const spy = vi.spyOn(console, 'log').mockImplementation(() => {});
+      try {
+        const program = makeProgram(undefined, async () => '');
+        await program.parseAsync([
+          'node', 'tribunal', 'init',
+          '--repo', tmpDir,
+          '--worker', 'claude', '--observer', 'codex', '--mode', 'approval',
+          '--commit-onboarding',
+        ]);
+      } finally {
+        spy.mockRestore();
+      }
+      // git log should contain the chore commit message
+      const { stdout } = await execa('git', ['-C', tmpDir, 'log', '--oneline', '-1']);
+      expect(stdout).toContain('chore: add tribunal verification gate');
+    });
+
+    it('--commit-onboarding prints the committed sha message', async () => {
+      tmpDir = await makeTempRepo();
+      const logs: string[] = [];
+      const spy = vi.spyOn(console, 'log').mockImplementation((msg: string) => { logs.push(msg); });
+      try {
+        const program = makeProgram(undefined, async () => '');
+        await program.parseAsync([
+          'node', 'tribunal', 'init',
+          '--repo', tmpDir,
+          '--worker', 'claude', '--observer', 'codex', '--mode', 'approval',
+          '--commit-onboarding',
+        ]);
+      } finally {
+        spy.mockRestore();
+      }
+      expect(logs.join('\n')).toMatch(/committed onboarding files/);
+    });
+
+    it('--no-commit-onboarding skips commit even when files are dirty', async () => {
+      tmpDir = await makeTempRepo();
+      const spy = vi.spyOn(console, 'log').mockImplementation(() => {});
+      try {
+        const program = makeProgram(undefined, async () => '');
+        await program.parseAsync([
+          'node', 'tribunal', 'init',
+          '--repo', tmpDir,
+          '--worker', 'claude', '--observer', 'codex', '--mode', 'approval',
+          '--no-commit-onboarding',
+        ]);
+      } finally {
+        spy.mockRestore();
+      }
+      // git log HEAD should still be the initial 'init' commit, not a chore commit
+      const { stdout } = await execa('git', ['-C', tmpDir, 'log', '--oneline', '-1']);
+      expect(stdout).not.toContain('chore:');
+    });
+
+    it('ask "" commits when prompted', async () => {
+      tmpDir = await makeTempRepo();
+      const logs: string[] = [];
+      const spy = vi.spyOn(console, 'log').mockImplementation((msg: string) => { logs.push(msg); });
+      try {
+        // ask returns '' for all (agent/mode prompts default, commit question defaults to y)
+        const fakeAsk: AskFn = async () => '';
+        const program = makeProgram(undefined, fakeAsk);
+        await program.parseAsync([
+          'node', 'tribunal', 'init',
+          '--repo', tmpDir,
+          '--worker', 'claude', '--observer', 'codex', '--mode', 'approval',
+        ]);
+      } finally {
+        spy.mockRestore();
+      }
+      const { stdout } = await execa('git', ['-C', tmpDir, 'log', '--oneline', '-1']);
+      expect(stdout).toContain('chore: add tribunal verification gate');
+    });
+
+    it('fresh repo with no HEAD — prints note to commit manually, no crash', async () => {
+      // Create a fresh dir with git init but NO commits (no HEAD yet)
+      tmpDir = path.join(os.tmpdir(), `tribunal-nohead-${randomUUID().slice(0, 8)}`);
+      await fs.mkdir(tmpDir, { recursive: true });
+      await execa('git', ['-C', tmpDir, 'init', '-q', '-b', 'main']);
+      await execa('git', ['-C', tmpDir, 'config', 'user.email', 'test@example.com']);
+      await execa('git', ['-C', tmpDir, 'config', 'user.name', 'Test']);
+      const logs: string[] = [];
+      const spy = vi.spyOn(console, 'log').mockImplementation((msg: string) => { logs.push(msg); });
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      try {
+        const program = makeProgram(undefined, async () => '');
+        // should not throw
+        await expect(
+          program.parseAsync([
+            'node', 'tribunal', 'init',
+            '--repo', tmpDir,
+            '--worker', 'claude', '--observer', 'codex', '--mode', 'approval',
+          ])
+        ).resolves.toBeDefined();
+      } finally {
+        spy.mockRestore();
+        warnSpy.mockRestore();
+      }
+      // Should print a note about committing manually (or similar message)
+      expect(logs.join('\n')).toMatch(/commit|manually/i);
+    });
+
+    it('.tribunal directory is NOT included in the onboarding commit', async () => {
+      tmpDir = await makeTempRepo();
+      const spy = vi.spyOn(console, 'log').mockImplementation(() => {});
+      try {
+        const program = makeProgram(undefined, async () => '');
+        await program.parseAsync([
+          'node', 'tribunal', 'init',
+          '--repo', tmpDir,
+          '--worker', 'claude', '--observer', 'codex', '--mode', 'approval',
+          '--commit-onboarding',
+        ]);
+      } finally {
+        spy.mockRestore();
+      }
+      // Show files in the chore commit — .tribunal/ files must not appear
+      const { stdout } = await execa('git', ['-C', tmpDir, 'show', '--name-only', '--format=', 'HEAD']);
+      const committedFiles = stdout.trim().split('\n').filter(Boolean);
+      expect(committedFiles.every((f: string) => !f.startsWith('.tribunal'))).toBe(true);
+    });
+  });
+
+  // ─── log logSrc abbreviation + --limit validation ─────────────────────────
+  describe('log logSrc abbreviation', () => {
+    let tmpRepo: string;
+
+    afterEach(async () => {
+      if (tmpRepo) await fs.rm(tmpRepo, { recursive: true, force: true });
+    });
+
+    async function addCommitWithHistory(repoDir: string, sha: string, intentSource: string): Promise<void> {
+      const filePath = historyPath(repoDir);
+      await fs.mkdir(path.dirname(filePath), { recursive: true });
+      const record = { head: sha, verdict: 'PASS', intentSource, at: '2026-01-01T00:00:00.000Z' };
+      await fs.appendFile(filePath, JSON.stringify(record) + '\n', 'utf8');
+    }
+
+    it('shows "distilled" for intentSource "user-prompts (distilled)"', async () => {
+      tmpRepo = await makeTempRepo();
+      // Need a helper to add commit
+      const file = path.join(tmpRepo, `f-${Date.now()}.txt`);
+      await fs.writeFile(file, 'content', 'utf8');
+      await execa('git', ['-C', tmpRepo, 'add', '-A']);
+      await execa('git', ['-C', tmpRepo, 'commit', '-q', '-m', 'test commit']);
+      const { stdout } = await execa('git', ['-C', tmpRepo, 'rev-parse', 'HEAD']);
+      const sha = stdout.trim();
+      await addCommitWithHistory(tmpRepo, sha, 'user-prompts (distilled)');
+
+      const logs: string[] = [];
+      const spy = vi.spyOn(console, 'log').mockImplementation((msg: string) => { logs.push(msg); });
+      try {
+        const program = makeProgram();
+        await program.parseAsync(['node', 'tribunal', 'log', '--repo', tmpRepo]);
+      } finally {
+        spy.mockRestore();
+      }
+      // The output line for that commit should contain 'distilled' (not the long form)
+      const commitLine = logs.find((l) => l.includes(sha.slice(0, 7)));
+      expect(commitLine).toBeTruthy();
+      expect(commitLine).toContain('distilled');
+      expect(commitLine).not.toContain('user-prompts');
+    });
+
+    it('shows "raw" for intentSource "user-prompts (raw fallback)"', async () => {
+      tmpRepo = await makeTempRepo();
+      const file = path.join(tmpRepo, `f-${Date.now()}.txt`);
+      await fs.writeFile(file, 'content', 'utf8');
+      await execa('git', ['-C', tmpRepo, 'add', '-A']);
+      await execa('git', ['-C', tmpRepo, 'commit', '-q', '-m', 'test commit']);
+      const { stdout } = await execa('git', ['-C', tmpRepo, 'rev-parse', 'HEAD']);
+      const sha = stdout.trim();
+      await addCommitWithHistory(tmpRepo, sha, 'user-prompts (raw fallback)');
+
+      const logs: string[] = [];
+      const spy = vi.spyOn(console, 'log').mockImplementation((msg: string) => { logs.push(msg); });
+      try {
+        const program = makeProgram();
+        await program.parseAsync(['node', 'tribunal', 'log', '--repo', tmpRepo]);
+      } finally {
+        spy.mockRestore();
+      }
+      const commitLine = logs.find((l) => l.includes(sha.slice(0, 7)));
+      expect(commitLine).toContain('raw');
+      expect(commitLine).not.toContain('user-prompts');
+    });
+
+    it('shows "commits" for intentSource "commit-messages (fallback)"', async () => {
+      tmpRepo = await makeTempRepo();
+      const file = path.join(tmpRepo, `f-${Date.now()}.txt`);
+      await fs.writeFile(file, 'content', 'utf8');
+      await execa('git', ['-C', tmpRepo, 'add', '-A']);
+      await execa('git', ['-C', tmpRepo, 'commit', '-q', '-m', 'test commit']);
+      const { stdout } = await execa('git', ['-C', tmpRepo, 'rev-parse', 'HEAD']);
+      const sha = stdout.trim();
+      await addCommitWithHistory(tmpRepo, sha, 'commit-messages (fallback)');
+
+      const logs: string[] = [];
+      const spy = vi.spyOn(console, 'log').mockImplementation((msg: string) => { logs.push(msg); });
+      try {
+        const program = makeProgram();
+        await program.parseAsync(['node', 'tribunal', 'log', '--repo', tmpRepo]);
+      } finally {
+        spy.mockRestore();
+      }
+      const commitLine = logs.find((l) => l.includes(sha.slice(0, 7)));
+      expect(commitLine).toContain('commits');
+      expect(commitLine).not.toContain('commit-messages');
+    });
+
+    it('--limit abc throws with /positive integer/', async () => {
+      tmpRepo = await makeTempRepo();
+      const program = makeProgram();
+      await expect(
+        program.parseAsync(['node', 'tribunal', 'log', '--repo', tmpRepo, '--limit', 'abc'])
+      ).rejects.toThrow(/positive integer/i);
+    });
+
+    it('--limit 0 throws with /positive integer/', async () => {
+      tmpRepo = await makeTempRepo();
+      const program = makeProgram();
+      await expect(
+        program.parseAsync(['node', 'tribunal', 'log', '--repo', tmpRepo, '--limit', '0'])
+      ).rejects.toThrow(/positive integer/i);
+    });
+  });
 });

@@ -72,6 +72,7 @@ function makeDeps(overrides: Partial<ReviewDeps> = {}): {
     createBranch: vi.fn().mockImplementation(async (_repoDir: string, name: string, sha: string) => {
       createBranchCalls.push({ name, sha });
     }),
+    reloadCase: vi.fn().mockResolvedValue(undefined),
     ask: scriptedAsk(['']), // default: just Enter
     out: (s: string) => { outLines.push(s); },
     ...overrides,
@@ -686,5 +687,73 @@ describe('runReview — action error resilience (Fix 4)', () => {
     const joined = outLines.join('\n');
     expect(joined).toContain('branch already exists');
     expect(joined).toContain('reviewed 1 commit(s)');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// reloadCase after 'a' action
+// ---------------------------------------------------------------------------
+
+describe('runReview — reloadCase refreshes verdict after re-audit', () => {
+  it('after "a" action, reloaded OBJECTION case allows "v" arbitration', async () => {
+    // Initial case: PASS (so 'v' would say "nothing to arbitrate")
+    // After reloadCase: OBJECTION (re-audit found an issue)
+    const reloadedCase: CaseRecord = { verdict: 'OBJECTION', goal: 'updated goal' };
+
+    const commits: CommitWithCase[] = [
+      makeCommit(SHA1, 'feat: test reload', { verdict: 'PASS', goal: 'original goal' }),
+    ];
+
+    const { deps, outLines, arbitrationCalls } = makeDeps({
+      commitsWithCases: vi.fn().mockResolvedValue(commits),
+      reloadCase: vi.fn().mockResolvedValue(reloadedCase),
+      // a → audit; v → arbitrate with 'noise'; note ''; Enter to advance
+      ask: scriptedAsk(['a', 'v', 'noise', '', '']),
+    });
+
+    await runReview('/repo', 'some-ref', deps);
+
+    // arbitration was recorded (reloaded case was OBJECTION → v succeeded)
+    expect(arbitrationCalls).toHaveLength(1);
+    expect(arbitrationCalls[0]!.ruling).toBe('noise');
+  });
+
+  it('after "a" action, reloaded PASS case prevents arbitration with "nothing to arbitrate"', async () => {
+    // Initial case: OBJECTION; after reload: PASS (re-audit cleared it)
+    const reloadedCase: CaseRecord = { verdict: 'PASS', goal: 'clean now' };
+
+    const commits: CommitWithCase[] = [
+      makeCommit(SHA1, 'feat: cleared', { verdict: 'OBJECTION', goal: 'original' }),
+    ];
+
+    const { deps, outLines, arbitrationCalls } = makeDeps({
+      commitsWithCases: vi.fn().mockResolvedValue(commits),
+      reloadCase: vi.fn().mockResolvedValue(reloadedCase),
+      // a → audit; v → nothing to arbitrate; Enter to advance
+      ask: scriptedAsk(['a', 'v', '']),
+    });
+
+    await runReview('/repo', 'some-ref', deps);
+
+    expect(arbitrationCalls).toHaveLength(0);
+    expect(outLines.join('\n')).toContain('nothing to arbitrate');
+  });
+
+  it('reloadCase returning undefined keeps original case', async () => {
+    const commits: CommitWithCase[] = [
+      makeCommit(SHA1, 'feat: no reload', { verdict: 'OBJECTION', goal: 'original' }),
+    ];
+
+    const { deps, arbitrationCalls } = makeDeps({
+      commitsWithCases: vi.fn().mockResolvedValue(commits),
+      reloadCase: vi.fn().mockResolvedValue(undefined),
+      // a → audit; v → arbitrate (original case still OBJECTION)
+      ask: scriptedAsk(['a', 'v', 'noise', '', '']),
+    });
+
+    await runReview('/repo', 'some-ref', deps);
+
+    // Original OBJECTION case preserved → arbitration still works
+    expect(arbitrationCalls).toHaveLength(1);
   });
 });

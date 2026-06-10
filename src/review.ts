@@ -23,6 +23,8 @@ export interface ReviewDeps {
   showCommit: (repoDir: string, sha: string) => Promise<string>;
   /** git branch <name> <sha> — git errors propagate. */
   createBranch: (repoDir: string, name: string, sha: string) => Promise<void>;
+  /** Reload the latest case record for a commit after re-audit. */
+  reloadCase: (repoDir: string, sha: string) => Promise<import('./cases.js').CaseRecord | undefined>;
   ask: AskFn;
   out: (s: string) => void;
   // NOTE: saveState is intentionally ABSENT — review must never mutate baseline/cursor.
@@ -85,7 +87,7 @@ export async function runReview(
   sinceRef: string | null,
   deps: ReviewDeps,
 ): Promise<void> {
-  const { loadState, commitsWithCases, appendArbitration, runAudit, showCommit, createBranch, ask, out } = deps;
+  const { loadState, commitsWithCases, appendArbitration, runAudit, showCommit, createBranch, reloadCase, ask, out } = deps;
 
   // 1. Resolve the commit window
   let windowRef: string | null;
@@ -96,7 +98,13 @@ export async function runReview(
     windowRef = state?.baselineRef ?? null;
   }
 
+  const DEFAULT_LIMIT = 50;
   const commits = await commitsWithCases(repoDir, windowRef);
+
+  // Hint when the window is capped: limit default reached and no sinceRef was given
+  if (commits.length === DEFAULT_LIMIT && sinceRef === null) {
+    out(`(showing newest ${DEFAULT_LIMIT} — use --since to widen)`);
+  }
 
   if (commits.length === 0) {
     out('all caught up — nothing new since the verified baseline');
@@ -148,6 +156,11 @@ export async function runReview(
         try {
           await runAudit(repoDir, c.sha);
           reauditedCount++;
+          // Reload the case so next 'v' and block render use the fresh verdict
+          const fresh = await reloadCase(repoDir, c.sha);
+          if (fresh !== undefined) {
+            c.case = fresh;
+          }
         } catch (err: unknown) {
           out(`✖ re-audit failed: ${err instanceof Error ? err.message : String(err)}`);
         }

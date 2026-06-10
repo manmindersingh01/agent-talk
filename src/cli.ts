@@ -19,7 +19,7 @@ import {
   loadConfig,
 } from './config.js';
 import { ensureAgentInstructions, ensurePromptHook } from './onboard.js';
-import { trackedFiles, changedFiles, fileAtRef, resolveRef, showCommitSummary, createBranch, commitTimeOf } from './worktree.js';
+import { trackedFiles, changedFiles, fileAtRef, resolveRef, showCommitSummary, createBranch, commitTimeOf, dirtyPaths, commitPaths } from './worktree.js';
 import { matchSpecFiles, DEFAULT_SPEC_PATTERNS } from './specmatch.js';
 import { saveBlessedFile, loadStandingIntent, saveBlessed } from './blessed.js';
 import { loadState, saveState, currentHead } from './state.js';
@@ -35,7 +35,7 @@ import type { ChatDeps } from './chat.js';
 import { appendIntent, loadIntentSince } from './intent.js';
 import { APPROVAL_TIMEOUT_MS } from './watch.js';
 import { makeDistiller } from './distill.js';
-import { commitsWithCases, loadCases, appendArbitration } from './cases.js';
+import { commitsWithCases, loadCases, appendArbitration, latestCaseByHead } from './cases.js';
 import { countCommits } from './worktree.js';
 import { runReview } from './review.js';
 import type { ReviewDeps } from './review.js';
@@ -221,7 +221,9 @@ export function makeProgram(
     .option('--bless-spec', 'bless existing spec files as standing intent without prompting')
     .option('--no-bless-spec', 'skip blessing existing spec files without prompting')
     .option('--spec-patterns <patterns>', 'comma-separated glob patterns for spec/plan files')
-    .action(async (options: { repo: string; worker?: string; observer?: string; mode?: string; blessSpec?: boolean; specPatterns?: string }) => {
+    .option('--commit-onboarding', 'commit onboarding files after init (default: ask)')
+    .option('--no-commit-onboarding', 'skip committing onboarding files after init')
+    .action(async (options: { repo: string; worker?: string; observer?: string; mode?: string; blessSpec?: boolean; specPatterns?: string; commitOnboarding?: boolean }) => {
       const repoDir = options.repo;
 
       // Resolve worker: flag → prompt
@@ -330,6 +332,49 @@ export function makeProgram(
         } else {
           console.log(`skipped blessing ${foundWithContent.length} spec file(s)`);
         }
+      }
+
+      // Auto-commit onboarding files
+      const onboardingCandidates = ['CLAUDE.md', 'AGENTS.md', '.claude/settings.json', '.gitignore'];
+      try {
+        // Check if repo has a HEAD (i.e. at least one commit)
+        await resolveRef(repoDir, 'HEAD');
+
+        // Which of the candidates are dirty (untracked or modified)?
+        const dirty = await dirtyPaths(repoDir, onboardingCandidates);
+
+        if (dirty.length > 0) {
+          let shouldCommit: boolean;
+          if (options.commitOnboarding === true) {
+            shouldCommit = true;
+          } else if (options.commitOnboarding === false) {
+            shouldCommit = false;
+          } else {
+            const answer = await ask(
+              `commit tribunal onboarding files (${dirty.join(', ')})? (y/n) [y]: `,
+              'y',
+            );
+            shouldCommit = answer === '' || answer.toLowerCase() === 'y';
+          }
+
+          if (shouldCommit) {
+            try {
+              const sha = await commitPaths(
+                repoDir,
+                dirty,
+                'chore: add tribunal verification gate',
+              );
+              console.log(`committed onboarding files (${sha}) — they won't pollute your first gated diff`);
+            } catch (commitErr: unknown) {
+              console.warn(
+                `⚠️  could not commit onboarding files: ${commitErr instanceof Error ? commitErr.message : String(commitErr)}`,
+              );
+            }
+          }
+        }
+      } catch {
+        // No HEAD (fresh repo with no commits) — skip commit, note to user
+        console.log('note: commit these onboarding files manually after your first commit');
       }
     });
 
@@ -469,7 +514,11 @@ export function makeProgram(
     .description('Show recent commits with their gate provenance badges')
     .option('--repo <dir>', 'target repo directory', process.cwd())
     .option('--since <ref>', 'show commits since this ref (git revision)')
-    .option('--limit <n>', 'maximum number of commits to show (default 50)', (v) => parseInt(v, 10), 50)
+    .option('--limit <n>', 'maximum number of commits to show (default 50)', (v) => {
+      const n = parseInt(v, 10);
+      if (isNaN(n) || n < 1) throw new Error('--limit must be a positive integer');
+      return n;
+    }, 50)
     .action(async (options: { repo: string; since?: string; limit: number }) => {
       const repoDir = options.repo;
       const sinceRef = options.since ?? null;
@@ -609,6 +658,11 @@ export function makeProgram(
         runAudit: (dir: string, sha: string) => runAuditImpl(dir, sha, auditDeps),
         showCommit: showCommitSummary,
         createBranch,
+        reloadCase: async (dir: string, sha: string) => {
+          const cases = await loadCases(dir);
+          const caseMap = latestCaseByHead(cases);
+          return caseMap.get(sha);
+        },
         ask: sessionAsk,
         out: (s: string) => console.log(s),
       };
@@ -675,6 +729,12 @@ function logSrc(intentSource: string | undefined): string {
     case 'raw': return 'raw';
     case 'commits': return 'commits';
     case 'override': return 'override';
-    default: return intentSource.split(/\s+/)[0] ?? '';
+    case 'user-prompts (distilled)': return 'distilled';
+    case 'user-prompts (raw fallback)': return 'raw';
+    case 'commit-messages (fallback)': return 'commits';
+    case 'user-override': return 'override';
+    default:
+      if (intentSource.startsWith('re-audit') || intentSource.startsWith('audit')) return 'audit';
+      return intentSource.split(/\s+/)[0] ?? '';
   }
 }

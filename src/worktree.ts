@@ -214,3 +214,35 @@ export async function commitTimeOf(repoDir: string, sha: string): Promise<string
   const { stdout } = await git(repoDir, ['show', '-s', '--format=%cI', sha]);
   return stdout.trim();
 }
+
+// ─── dirtyPaths ────────────────────────────────────────────────────────────
+
+/**
+ * Of the given relative paths, return those that are untracked OR modified
+ * (staged or unstaged). Uses `git status --porcelain -- <paths...>`.
+ */
+export async function dirtyPaths(repoDir: string, paths: string[]): Promise<string[]> {
+  if (paths.length === 0) return [];
+  const { stdout } = await git(repoDir, ['status', '--porcelain', '--', ...paths]);
+  const dirty: string[] = [];
+  for (const line of stdout.split('\n')) {
+    if (line.trim() === '') continue;
+    // porcelain format: XY path (first 3 chars are status, rest is path)
+    const p = line.slice(3).trim();
+    if (p) dirty.push(p);
+  }
+  return dirty;
+}
+
+// ─── commitPaths ───────────────────────────────────────────────────────────
+
+/**
+ * Stage the given relative paths and create a commit with the given message.
+ * Returns the short (7-char) SHA of the new commit.
+ */
+export async function commitPaths(repoDir: string, paths: string[], message: string): Promise<string> {
+  await git(repoDir, ['add', '--', ...paths]);
+  await git(repoDir, ['commit', '-m', message]);
+  const { stdout } = await git(repoDir, ['rev-parse', '--short', 'HEAD']);
+  return stdout.trim();
+}
