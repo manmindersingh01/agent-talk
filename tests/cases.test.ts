@@ -261,6 +261,24 @@ describe('latestCaseByHead', () => {
     const m = latestCaseByHead(records);
     expect(m.get('sha1')?.arbitration?.note).toBe('definitely broken');
   });
+
+  it('arbitration survives a later non-arbitration record for the same head (Fix 1)', () => {
+    // Scenario: OBJECTION → arbitration → audit-OBJECTION
+    // Expected: final case has verdict from audit record AND arbitration from the arbitration record
+    const records: CaseRecord[] = [
+      { head: 'sha-a', verdict: 'OBJECTION', audit: false },
+      { type: 'arbitration', head: 'sha-a', ruling: 'noise', at: '2026-01-02T00:00:00.000Z' } as CaseRecord,
+      { head: 'sha-a', verdict: 'OBJECTION', audit: true },
+    ];
+    const m = latestCaseByHead(records);
+    const c = m.get('sha-a');
+    // verdict comes from the last non-arbitration record (the audit)
+    expect(c?.verdict).toBe('OBJECTION');
+    expect(c?.audit).toBe(true);
+    // arbitration must still be present (not wiped by the later audit record)
+    expect(c?.arbitration?.ruling).toBe('noise');
+    expect(c?.arbitration?.at).toBe('2026-01-02T00:00:00.000Z');
+  });
 });
 
 // ─── commitsWithCases ─────────────────────────────────────────────────────────

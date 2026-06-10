@@ -189,7 +189,7 @@ Commands:
 
 ### `tribunal audit <sha|a..b>`
 
-Re-run the observer on any commit or range against its ORIGINAL intent. Never touches the baseline or verdict history — purely exploratory.
+Re-run the observer on any commit or range against its ORIGINAL intent. Never touches the baseline; the audit verdict is appended to the case history (so a re-audit PASS can unblock `tribunal push`).
 
 ```bash
 tribunal audit 8b1d7e4          # re-audit one commit
@@ -204,13 +204,13 @@ Push commits to a branch, but only if they're verified (PASS), baseline-covered,
 
 ```bash
 $ tribunal push
-✖ Cannot push: 3 commits unverified (run tribunal review)
-  5c2e8f1 ⚠️  fix nav (objection — spec-gap)
-  a9d3b5e -   draft tooltip (not verified)
-  f7e1c2a *   arbitrated: spec-gap (OK to push)
+✖ 2 unverified commit(s) blocking push:
+  5c2e8f1 fix nav  ⚠ unarbitrated objection
+  a9d3b5e draft tooltip  — never verified
+verify them (commit while `tribunal watch` runs), re-audit, arbitrate in `tribunal review` — or push anyway with --force
 
 $ tribunal push --force
-✅ Pushed 3 commits to origin/my-branch
+✔ pushed my-branch to origin
 ```
 
 Options:
@@ -242,12 +242,11 @@ Verdict: - (not yet verified)
 > a (re-audit)
 [observer] PASS
 > Enter (accept)
-✔ Baseline advanced to ghi9abc
 
 $ tribunal push
 ✅ Pushed 2 commits to origin/feature-x
 ```
 
-Skeleton only. NOT YET: SQLite state machine, two-phase blind adversary with conductor-run
-tests, real two-tier contract, selective gating, onboarding. See
+Walking skeleton shipped. NOT YET: two-phase blind adversary with conductor-run tests,
+SQLite state machine, selective gating. See
 `docs/superpowers/specs/2026-06-10-cross-vendor-verification-gate-design.md`.

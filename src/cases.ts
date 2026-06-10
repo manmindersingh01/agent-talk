@@ -137,35 +137,42 @@ export async function appendArbitration(
 
 /**
  * Walk records in file order and build a map of head → CaseRecord.
- * - Non-arbitration records with a head: map.set(head, record) — later wins.
- * - Arbitration records: fold onto the existing map entry's .arbitration.
- *   Orphan arbitrations (no prior case for that head) are tolerated and ignored.
+ *
+ * Two-pass approach so arbitrations survive later non-arbitration records:
+ *   Pass 1: build map from non-arbitration records only — later wins.
+ *   Pass 2: walk ALL arbitration records in file order and attach
+ *           {ruling, note, at} onto the existing map entry (orphans ignored).
+ *
+ * A human ruling therefore survives any number of later audit/watch records.
  */
 export function latestCaseByHead(cases: CaseRecord[]): Map<string, CaseRecord> {
   const map = new Map<string, CaseRecord>();
 
+  // Pass 1: build map from non-arbitration records (later wins)
   for (const record of cases) {
     const raw = record as Record<string, unknown>;
-    const isArbitration = raw['type'] === 'arbitration';
+    if (raw['type'] === 'arbitration') continue;
+    const head = record.head;
+    if (!head) continue;
+    // Strip arbitration key before storing so it doesn't bleed through
+    const { arbitration: _existing, ...rest } = record;
+    void _existing;
+    map.set(head, rest as CaseRecord);
+  }
 
-    if (isArbitration) {
-      const head = typeof raw['head'] === 'string' ? raw['head'] : undefined;
-      if (!head) continue;
-      const existing = map.get(head);
-      if (!existing) continue; // orphan — ignore
-      existing.arbitration = {
-        ruling: raw['ruling'] as Ruling,
-        note: typeof raw['note'] === 'string' ? raw['note'] : undefined,
-        at: typeof raw['at'] === 'string' ? raw['at'] : '',
-      };
-    } else {
-      const head = record.head;
-      if (!head) continue;
-      // Strip arbitration key before storing so it doesn't bleed through
-      const { arbitration: _existing, ...rest } = record;
-      void _existing;
-      map.set(head, rest as CaseRecord);
-    }
+  // Pass 2: fold ALL arbitration records onto their map entries
+  for (const record of cases) {
+    const raw = record as Record<string, unknown>;
+    if (raw['type'] !== 'arbitration') continue;
+    const head = typeof raw['head'] === 'string' ? raw['head'] : undefined;
+    if (!head) continue;
+    const existing = map.get(head);
+    if (!existing) continue; // orphan — ignore
+    existing.arbitration = {
+      ruling: raw['ruling'] as Ruling,
+      note: typeof raw['note'] === 'string' ? raw['note'] : undefined,
+      at: typeof raw['at'] === 'string' ? raw['at'] : '',
+    };
   }
 
   return map;

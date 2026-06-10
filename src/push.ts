@@ -62,11 +62,16 @@ export const realPushGit: PushDeps['git'] = {
       const { stdout } = await git(repoDir, ['rev-list', `${upstreamRef}..HEAD`]);
       const shas = stdout.split('\n').map((s) => s.trim()).filter(Boolean);
       return { shas, noUpstream: false };
-    } catch {
-      // Upstream ref likely doesn't exist yet — gate all local commits
-      const { stdout } = await git(repoDir, ['rev-list', 'HEAD']);
-      const shas = stdout.split('\n').map((s) => s.trim()).filter(Boolean);
-      return { shas, noUpstream: true };
+    } catch (cause: unknown) {
+      // Only fall back to "no upstream yet" when the ref simply doesn't exist.
+      // Any other git error (e.g. not a repo) propagates so the caller sees it.
+      const msg = cause instanceof Error ? cause.message : String(cause);
+      if (/unknown revision|bad revision|ambiguous argument/i.test(msg)) {
+        const { stdout } = await git(repoDir, ['rev-list', 'HEAD']);
+        const shas = stdout.split('\n').map((s) => s.trim()).filter(Boolean);
+        return { shas, noUpstream: true };
+      }
+      throw cause;
     }
   },
 
@@ -151,13 +156,20 @@ export async function runPush(
     return false;
   };
 
-  // Compute coverage for all shas in parallel
-  const coverageResults = await Promise.all(shas.map((sha) => isCovered(sha)));
-  const violations = shas.filter((_sha, i) => !coverageResults[i]);
+  // Compute coverage sequentially to avoid spawning hundreds of git processes
+  // on a first push of a large repo.
+  const violations: string[] = [];
+  for (const sha of shas) {
+    const covered = await isCovered(sha);
+    if (!covered) violations.push(sha);
+  }
 
   if (violations.length > 0) {
-    // Fetch short subjects for violation display
-    const subjects = await Promise.all(violations.map((sha) => git.shortSubject(repoDir, sha)));
+    // Fetch short subjects for violation display (sequentially for same reason)
+    const subjects: string[] = [];
+    for (const sha of violations) {
+      subjects.push(await git.shortSubject(repoDir, sha));
+    }
 
     out(`✖ ${violations.length} unverified commit(s) blocking push:`);
     for (let i = 0; i < violations.length; i++) {

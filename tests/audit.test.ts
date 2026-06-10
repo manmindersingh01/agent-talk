@@ -218,4 +218,43 @@ describe('runAudit', () => {
     expect(record['intentSource']).toBe('re-audit (commit messages)');
     expect(record['goal']).toBeUndefined();
   });
+
+  it('OBJECTION history record includes objectionClass and evidence (Fix 2)', async () => {
+    const OBJECTION_OUTCOME: VerifyDeltaOutcome = {
+      skipped: false,
+      contract: { goal: 'the goal', acceptanceCriteria: ['crit'] },
+      diff: { patch: 'diff --git a/x b/x\n+line', isEmpty: false },
+      verdict: {
+        status: 'OBJECTION',
+        objection: { class: 'real-bug', evidence: 'null pointer dereference on line 42' },
+      },
+    };
+
+    const resolveRef = vi.fn()
+      .mockResolvedValueOnce(HEAD_SHA)
+      .mockResolvedValueOnce(BASE_SHA);
+    const verifyDelta = vi.fn().mockResolvedValue(OBJECTION_OUTCOME);
+    const { deps, historyRecords } = makeDeps({ resolveRef, verifyDelta });
+
+    await runAudit('/repo', 'abc123', deps);
+
+    expect(historyRecords).toHaveLength(1);
+    const record = historyRecords[0] as Record<string, unknown>;
+    expect(record['verdict']).toBe('OBJECTION');
+    expect(record['objectionClass']).toBe('real-bug');
+    expect(record['evidence']).toBe('null pointer dereference on line 42');
+  });
+
+  it('triple-dot range "a...b" is normalised to "a..b" — both refs resolved (Fix 6)', async () => {
+    const resolveRef = vi.fn()
+      .mockResolvedValueOnce(BASE_SHA)
+      .mockResolvedValueOnce(HEAD_SHA);
+
+    const { deps } = makeDeps({ resolveRef });
+    await runAudit('/repo', `${BASE_SHA}...${HEAD_SHA}`, deps);
+
+    expect(resolveRef).toHaveBeenCalledTimes(2);
+    expect(resolveRef).toHaveBeenNthCalledWith(1, '/repo', BASE_SHA);
+    expect(resolveRef).toHaveBeenNthCalledWith(2, '/repo', HEAD_SHA);
+  });
 });

@@ -145,8 +145,12 @@ export async function runReview(
       }
 
       if (action === 'a') {
-        await runAudit(repoDir, c.sha);
-        reauditedCount++;
+        try {
+          await runAudit(repoDir, c.sha);
+          reauditedCount++;
+        } catch (err: unknown) {
+          out(`✖ re-audit failed: ${err instanceof Error ? err.message : String(err)}`);
+        }
         continue;
       }
 
@@ -209,8 +213,12 @@ export async function runReview(
           continue;
         }
 
-        await createBranch(repoDir, branchName, c.sha);
-        out(`created branch ${branchName} at ${c.short} — checkout with: git checkout ${branchName}`);
+        try {
+          await createBranch(repoDir, branchName, c.sha);
+          out(`created branch ${branchName} at ${c.short} — checkout with: git checkout ${branchName}`);
+        } catch (err: unknown) {
+          out(`✖ branch failed: ${err instanceof Error ? err.message : String(err)}`);
+        }
         continue;
       }
 

@@ -454,4 +454,22 @@ describe('runPush', () => {
 
     expect(outLines.join('\n')).toContain('3 unverified commit');
   });
+
+  // ── Fix 5: rev-list error propagation ──────────────────────────────────
+
+  it('rev-list non-upstream error (e.g. "not a git repository") propagates rather than falling back (Fix 5)', async () => {
+    const { deps } = makeDeps({
+      git: {
+        currentBranch: vi.fn().mockResolvedValue('main'),
+        remoteExists: vi.fn().mockResolvedValue(true),
+        unpushed: vi.fn().mockRejectedValue(new Error('fatal: not a git repository')),
+        isAncestorOf: vi.fn().mockResolvedValue(false),
+        shortSubject: vi.fn().mockResolvedValue('abc1234 subject'),
+        push: vi.fn(),
+      },
+    });
+
+    await expect(runPush('/repo', { remote: 'origin', branch: null, force: false }, deps))
+      .rejects.toThrow('not a git repository');
+  });
 });

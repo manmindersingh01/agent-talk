@@ -64,8 +64,11 @@ export async function runAudit(
   let base: string;
   let head: string;
 
-  if (commitish.includes('..')) {
-    const [rawBase, rawHead] = commitish.split('..') as [string, string];
+  // Normalise triple-dot to double-dot before splitting
+  const normalised = commitish.replace(/\.\.\./, '..');
+
+  if (normalised.includes('..')) {
+    const [rawBase, rawHead] = normalised.split('..') as [string, string];
     base = await resolveRef(repoDir, rawBase);
     head = await resolveRef(repoDir, rawHead);
   } else {
@@ -152,7 +155,7 @@ export async function runAudit(
   }
 
   // 7. Append history — audit:true, NO saveState, NO saveBlessedFile
-  await appendHistory(repoDir, {
+  const historyRecord: Record<string, unknown> = {
     at: new Date().toISOString(),
     base,
     head,
@@ -161,7 +164,13 @@ export async function runAudit(
     elapsedMs,
     intentSource: label,
     audit: true,
-  });
+  };
+  if (verdict.status === 'OBJECTION') {
+    const objection = verdict.objection;
+    historyRecord['objectionClass'] = objection.class;
+    historyRecord['evidence'] = objection.evidence;
+  }
+  await appendHistory(repoDir, historyRecord);
 
   return { verdict: verdict.status };
 }

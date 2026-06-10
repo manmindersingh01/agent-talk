@@ -641,3 +641,50 @@ describe('runReview — since ref wiring', () => {
     expect(commitsWithCasesFn).toHaveBeenCalledWith('/repo', SHA1);
   });
 });
+
+// ---------------------------------------------------------------------------
+// Fix 4: resilience — audit/branch errors don't crash session
+// ---------------------------------------------------------------------------
+
+describe('runReview — action error resilience (Fix 4)', () => {
+  it('runAudit throwing: session survives and re-prompts to next commit (Enter)', async () => {
+    const commits: CommitWithCase[] = [
+      makeCommit(SHA1, 'feat: audit-me'),
+    ];
+
+    const { deps, outLines } = makeDeps({
+      commitsWithCases: vi.fn().mockResolvedValue(commits),
+      runAudit: vi.fn().mockRejectedValue(new Error('agent exploded')),
+      // a → audit (throws) → Enter to advance
+      ask: scriptedAsk(['a', '']),
+    });
+
+    // session must NOT throw
+    await expect(runReview('/repo', 'some-ref', deps)).resolves.toBeUndefined();
+
+    const joined = outLines.join('\n');
+    // error message surfaced
+    expect(joined).toContain('agent exploded');
+    // session completed normally
+    expect(joined).toContain('reviewed 1 commit(s)');
+  });
+
+  it('createBranch throwing: session survives and re-prompts to next commit (Enter)', async () => {
+    const commits: CommitWithCase[] = [
+      makeCommit(SHA1, 'feat: branch-me'),
+    ];
+
+    const { deps, outLines } = makeDeps({
+      commitsWithCases: vi.fn().mockResolvedValue(commits),
+      createBranch: vi.fn().mockRejectedValue(new Error('branch already exists')),
+      // b → name → branch (throws) → Enter to advance
+      ask: scriptedAsk(['b', 'my-branch', '']),
+    });
+
+    await expect(runReview('/repo', 'some-ref', deps)).resolves.toBeUndefined();
+
+    const joined = outLines.join('\n');
+    expect(joined).toContain('branch already exists');
+    expect(joined).toContain('reviewed 1 commit(s)');
+  });
+});

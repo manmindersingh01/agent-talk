@@ -200,5 +200,5 @@ export async function showCommitSummary(repoDir: string, sha: string): Promise<s
  * (e.g. branch already exists, invalid name, unknown sha).
  */
 export async function createBranch(repoDir: string, name: string, sha: string): Promise<void> {
-  await git(repoDir, ['branch', name, sha]);
+  await git(repoDir, ['branch', '--', name, sha]);
 }
