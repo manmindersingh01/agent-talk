@@ -5,11 +5,14 @@ export interface Instruction {
 
 /**
  * The yardstick the adversary judges against.
- * Skeleton form only — sub-plan #3 adds assumptions[], unresolved[], blast-radius, and Tier-2 evidence.
  */
 export interface Contract {
   goal: string;
   acceptanceCriteria: string[];
+  /** Implicit decisions the compiler had to make (Tier-1, optional). */
+  assumptions?: string[];
+  /** Open questions for the human; context for the verifier, never objection grounds alone (Tier-1, optional). */
+  unresolved?: string[];
 }
 
 /** A captured git diff. */

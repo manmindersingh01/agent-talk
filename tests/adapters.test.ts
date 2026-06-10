@@ -81,6 +81,15 @@ describe('ClaudeAdapter', () => {
     await a.verify('/wt');
     expect(calls[0].timeoutMs).toBe(12_000);
   });
+
+  it('verify() prompt includes unresolved guidance and context-only instruction', async () => {
+    const { calls, spawn } = recorder();
+    const a = new ClaudeAdapter(spawn);
+    await a.verify('/wt');
+    const joined = calls[0].args.join(' ');
+    expect(joined).toContain('unresolved');
+    expect(joined).toContain('context only');
+  });
 });
 
 describe('CodexAdapter', () => {
@@ -134,5 +143,14 @@ describe('CodexAdapter', () => {
     const a = new CodexAdapter(spawn, undefined, 15_000);
     await a.verify('/wt');
     expect(calls[0].timeoutMs).toBe(15_000);
+  });
+
+  it('verify() prompt includes unresolved guidance and context-only instruction', async () => {
+    const { calls, spawn } = recorder();
+    const a = new CodexAdapter(spawn);
+    await a.verify('/wt');
+    const joined = calls[0].args.join(' ');
+    expect(joined).toContain('unresolved');
+    expect(joined).toContain('context only');
   });
 });

@@ -15,6 +15,15 @@ export function tribunalPaths(worktreeDir: string) {
   };
 }
 
+/** Validates distiller output; structurally assignable to Contract. */
+export const Tier1ContractSchema = z.object({
+  goal: z.string().min(1),
+  acceptanceCriteria: z.array(z.string().min(1)).min(1),
+  assumptions: z.array(z.string()).default([]),
+  unresolved: z.array(z.string()).default([]),
+});
+export type Tier1Contract = z.infer<typeof Tier1ContractSchema>;
+
 export const ObjectionSchema = z.object({
   class: z.enum(['real-bug', 'spec-gap', 'noise', 'contract-ambiguity']),
   evidence: z.string(),

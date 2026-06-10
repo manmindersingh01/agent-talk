@@ -8,7 +8,9 @@ import {
   writeVerifyInputs,
   loadVerdict,
   VerdictSchema,
+  Tier1ContractSchema,
 } from '../src/protocol.js';
+import type { Contract } from '../src/types.js';
 
 async function tmpDir(): Promise<string> {
   const dir = path.join(os.tmpdir(), `tribunal-proto-${randomUUID().slice(0, 8)}`);
@@ -63,5 +65,40 @@ describe('protocol', () => {
       status: 'OBJECTION',
       objection: { class: 'real-bug', evidence: 'x' },
     })).toBeTruthy();
+  });
+});
+
+describe('Tier1ContractSchema', () => {
+  it('fills defaults for assumptions and unresolved when omitted', () => {
+    const result = Tier1ContractSchema.parse({ goal: 'add auth', acceptanceCriteria: ['login works'] });
+    expect(result.assumptions).toEqual([]);
+    expect(result.unresolved).toEqual([]);
+  });
+
+  it('rejects an empty acceptanceCriteria array', () => {
+    expect(() => Tier1ContractSchema.parse({ goal: 'g', acceptanceCriteria: [] })).toThrow();
+  });
+
+  it('rejects an empty goal string', () => {
+    expect(() => Tier1ContractSchema.parse({ goal: '', acceptanceCriteria: ['x'] })).toThrow();
+  });
+
+  it('accepts the full shape with assumptions and unresolved', () => {
+    const result = Tier1ContractSchema.parse({
+      goal: 'add rate limiting',
+      acceptanceCriteria: ['429 on exceeded quota'],
+      assumptions: ['Redis is available'],
+      unresolved: ['What is the per-user limit?'],
+    });
+    expect(result.goal).toBe('add rate limiting');
+    expect(result.assumptions).toEqual(['Redis is available']);
+    expect(result.unresolved).toEqual(['What is the per-user limit?']);
+  });
+
+  it('result is structurally assignable to Contract', () => {
+    const tier1 = Tier1ContractSchema.parse({ goal: 'g', acceptanceCriteria: ['c'] });
+    // Type-level: Tier1Contract must be assignable to Contract.
+    const _contract: Contract = tier1;
+    expect(_contract.goal).toBe('g');
   });
 });
