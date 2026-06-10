@@ -1,29 +1,20 @@
 import { execa } from 'execa';
 import { tribunalPaths } from '../protocol.js';
 import type { AgentAdapter, Instruction } from '../types.js';
+import { makeLineBuffer } from './claude.js';
 import type { Spawn } from './claude.js';
 
 // stdin must be closed — see the note on realSpawn in claude.ts (codex hangs on open stdin).
 //
-// NOTE: chunk-boundary line splitting is imperfect (a single line may arrive split
-// across two data events) — acceptable for display-only output, never used for control flow.
+// stdout only: codex emits JSONL events on stdout; stderr carries diagnostics
+// (token-refresh errors, a full model-list dump) that would drown the display.
+// Lines are buffered via makeLineBuffer to prevent chunk-boundary JSON fragments.
 const realSpawn: Spawn = (file, args, opts) => {
   const child = execa(file, args, { cwd: opts.cwd, stdin: 'ignore', buffer: !opts.onOutput });
   if (opts.onOutput) {
-    const feed = (chunk: Buffer | string) => {
-      for (const line of chunk.toString().split('\n')) {
-        const l = line.trim();
-        if (l) {
-          try {
-            opts.onOutput!(l);
-          } catch {
-            // display-only; never crash the run
-          }
-        }
-      }
-    };
-    child.stdout?.on('data', feed);
-    child.stderr?.on('data', feed);
+    const buf = makeLineBuffer(opts.onOutput);
+    child.stdout?.on('data', (c: Buffer) => buf.push(c));
+    child.stdout?.on('end', () => buf.end());
   }
   return child;
 };

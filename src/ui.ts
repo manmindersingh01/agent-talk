@@ -25,15 +25,16 @@ function yellow(s: string, c: boolean) { return ansi('33', s, c); }
 
 /** Summarize a single raw line from a streaming agent.
  * Returns the body string to display, or null to skip the line entirely.
- * Non-JSON lines are returned truncated to 160 chars.
+ * After line-buffering, every legitimate agent line is JSONL (claude stream-json
+ * stdout, codex --json stdout); anything unparseable is cross-stream junk and is dropped.
  */
 export function summarizeAgentLine(agent: string, raw: string): string | null {
-  // Non-JSON fallback: display the raw line (truncated).
+  // Non-JSON lines are dropped — they are vendor diagnostic noise that escaped stdout.
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
   } catch {
-    return raw.length > 160 ? raw.slice(0, 160) : raw;
+    return null;
   }
 
   if (typeof parsed !== 'object' || parsed === null) return null;

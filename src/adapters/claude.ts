@@ -5,28 +5,45 @@ import type { AgentAdapter, Instruction } from '../types.js';
 /** Injectable so argv construction is unit-testable without spawning a real CLI. */
 export type Spawn = (file: string, args: string[], opts: { cwd: string; onOutput?: (line: string) => void }) => Promise<unknown>;
 
+/** Buffers stream chunks and emits only complete lines; the trailing remainder flushes on end(). */
+export function makeLineBuffer(onLine: (line: string) => void): { push(chunk: Buffer | string): void; end(): void } {
+  let pending = '';
+  const emit = (line: string) => {
+    const l = line.trim();
+    if (!l) return;
+    try {
+      onLine(l);
+    } catch {
+      // display-only; never crash the run
+    }
+  };
+  return {
+    push(chunk) {
+      pending += chunk.toString();
+      const lines = pending.split('\n');
+      pending = lines.pop() ?? '';
+      for (const line of lines) emit(line);
+    },
+    end() {
+      if (pending) emit(pending);
+      pending = '';
+    },
+  };
+}
+
 // stdin must be closed: codex exec waits for stdin EOF when stdin is a pipe
 // ("stdin is appended as a <stdin> block"), hanging forever. Verified 2026-06-10.
 //
-// NOTE: chunk-boundary line splitting is imperfect (a single line may arrive split
-// across two data events) — acceptable for display-only output, never used for control flow.
+// stdout only: both CLIs emit their JSONL event stream on stdout; stderr carries
+// vendor diagnostics (codex dumps pages of token-refresh errors + a full model-list)
+// that would drown the display. Lines are buffered so chunk-boundary splits
+// never print half-JSON fragments.
 const realSpawn: Spawn = (file, args, opts) => {
   const child = execa(file, args, { cwd: opts.cwd, stdin: 'ignore', buffer: !opts.onOutput });
   if (opts.onOutput) {
-    const feed = (chunk: Buffer | string) => {
-      for (const line of chunk.toString().split('\n')) {
-        const l = line.trim();
-        if (l) {
-          try {
-            opts.onOutput!(l);
-          } catch {
-            // display-only; never crash the run
-          }
-        }
-      }
-    };
-    child.stdout?.on('data', feed);
-    child.stderr?.on('data', feed);
+    const buf = makeLineBuffer(opts.onOutput);
+    child.stdout?.on('data', (c: Buffer) => buf.push(c));
+    child.stdout?.on('end', () => buf.end());
   }
   return child;
 };

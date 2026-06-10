@@ -3,15 +3,15 @@ import { summarizeAgentLine, makeConsoleUi } from '../src/ui.js';
 import type { RunEvent } from '../src/conductor.js';
 
 describe('summarizeAgentLine', () => {
-  it('returns the raw line (truncated) when not valid JSON', () => {
+  it('returns null for non-JSON lines (dropped after line-buffering; all legitimate agent output is JSONL)', () => {
     const result = summarizeAgentLine('claude', 'some plain text output');
-    expect(result).toBe('some plain text output');
+    expect(result).toBeNull();
   });
 
-  it('truncates non-JSON lines to 160 chars', () => {
+  it('returns null for long non-JSON lines (no truncated echo)', () => {
     const long = 'x'.repeat(200);
     const result = summarizeAgentLine('claude', long);
-    expect(result).toHaveLength(160);
+    expect(result).toBeNull();
   });
 
   it('handles claude system init event', () => {
@@ -245,11 +245,9 @@ describe('makeConsoleUi', () => {
     expect(lines).toHaveLength(0);
   });
 
-  it('agentLine prints plain non-JSON lines', () => {
+  it('agentLine drops plain non-JSON lines (dropped after line-buffering; all legitimate agent output is JSONL)', () => {
     const { lines, ui } = captureUi();
     ui.agentLine('codex', 'plain output text');
-    expect(lines).toHaveLength(1);
-    expect(lines[0]).toContain('[codex]');
-    expect(lines[0]).toContain('plain output text');
+    expect(lines).toHaveLength(0);
   });
 });
