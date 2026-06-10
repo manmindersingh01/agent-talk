@@ -33,6 +33,8 @@ import type { ChatDeps } from './chat.js';
 import { appendIntent, loadIntentSince } from './intent.js';
 import { APPROVAL_TIMEOUT_MS } from './watch.js';
 import { makeDistiller } from './distill.js';
+import { commitsWithCases } from './cases.js';
+import { countCommits } from './worktree.js';
 
 export type RunFn = (opts: RunOptions) => Promise<RunOutcome>;
 export type StartWatchFn = typeof startWatch;
@@ -448,5 +450,70 @@ export function makeProgram(
       console.log(`blessed ${file} as standing intent (${lineCount} lines)`);
     });
 
+  // ── log ────────────────────────────────────────────────────────────────
+
+  program
+    .command('log')
+    .description('Show recent commits with their gate provenance badges')
+    .option('--repo <dir>', 'target repo directory', process.cwd())
+    .option('--since <ref>', 'show commits since this ref (git revision)')
+    .option('--limit <n>', 'maximum number of commits to show (default 50)', (v) => parseInt(v, 10), 50)
+    .action(async (options: { repo: string; since?: string; limit: number }) => {
+      const repoDir = options.repo;
+      const sinceRef = options.since ?? null;
+      const limit = options.limit;
+
+      const commits = await commitsWithCases(repoDir, sinceRef, limit);
+
+      for (const c of commits) {
+        const badge = logBadge(c.case);
+        const src = logSrc(c.case?.intentSource);
+        const subj = c.subject.length > 60 ? c.subject.slice(0, 60) : c.subject;
+        console.log(`${c.short}  ${badge}  ${src}  ${subj}`);
+      }
+
+      // Footer
+      console.log('');
+      const state = await loadState(repoDir);
+      if (state === null) {
+        console.log('verified baseline: (none)');
+      } else {
+        const baseShort = state.baselineRef.slice(0, 7);
+        let ahead: number;
+        try {
+          ahead = await countCommits(repoDir, state.baselineRef, 'HEAD');
+        } catch {
+          ahead = 0;
+        }
+        console.log(`verified baseline: ${baseShort} — ${ahead} commit(s) ahead`);
+      }
+    });
+
   return program;
+}
+
+// ── log helpers (module-level, testable) ────────────────────────────────────
+
+import type { CaseRecord } from './cases.js';
+
+/** Return the display badge for a case. */
+function logBadge(c: CaseRecord | undefined): string {
+  if (!c) return '—';
+  if (c.skippedByUser) return 's';
+  if (c.error) return '✖';
+  if (c.verdict === 'PASS') return '✅';
+  if (c.verdict === 'OBJECTION') return c.arbitration ? '⚠*' : '⚠';
+  return '—';
+}
+
+/** Map intentSource to a short abbreviation. */
+function logSrc(intentSource: string | undefined): string {
+  if (!intentSource) return '';
+  switch (intentSource) {
+    case 'distilled': return 'distilled';
+    case 'raw': return 'raw';
+    case 'commits': return 'commits';
+    case 'override': return 'override';
+    default: return intentSource.split(/\s+/)[0] ?? '';
+  }
 }

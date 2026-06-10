@@ -95,6 +95,64 @@ export async function fileAtRef(repoDir: string, ref: string, filePath: string):
   }
 }
 
+// ─── commitLog ────────────────────────────────────────────────────────────
+
+export interface CommitLogEntry {
+  sha: string;
+  short: string;
+  subject: string;
+  at: string;
+}
+
+const UNIT_SEP = '\x1f';
+
+/**
+ * Return commits newest-first.
+ * sinceRef null → last `limit` commits from HEAD.
+ * sinceRef set   → `sinceRef..HEAD` range, capped at `limit`.
+ */
+export async function commitLog(
+  repoDir: string,
+  sinceRef: string | null,
+  limit: number,
+): Promise<CommitLogEntry[]> {
+  const args = ['log', `--format=%H${UNIT_SEP}%h${UNIT_SEP}%s${UNIT_SEP}%cI`, `-n`, String(limit)];
+  if (sinceRef !== null) {
+    args.push(`${sinceRef}..HEAD`);
+  }
+  const { stdout } = await git(repoDir, args);
+  if (stdout.trim() === '') return [];
+
+  return stdout
+    .trim()
+    .split('\n')
+    .map((line) => {
+      const parts = line.split(UNIT_SEP);
+      return {
+        sha: parts[0] ?? '',
+        short: parts[1] ?? '',
+        subject: parts[2] ?? '',
+        at: parts[3] ?? '',
+      };
+    })
+    .filter((e) => e.sha.length > 0);
+}
+
+// ─── countCommits ─────────────────────────────────────────────────────────
+
+/**
+ * Count commits reachable from `head` that are not reachable from `base`.
+ * Equivalent to `git rev-list --count base..head`.
+ */
+export async function countCommits(
+  repoDir: string,
+  base: string,
+  head: string,
+): Promise<number> {
+  const { stdout } = await git(repoDir, ['rev-list', '--count', `${base}..${head}`]);
+  return parseInt(stdout.trim(), 10);
+}
+
 export async function removeWorktree(repoDir: string, wt: Worktree): Promise<void> {
   await git(repoDir, ['worktree', 'remove', '--force', wt.dir]);
   try {

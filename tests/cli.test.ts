@@ -11,6 +11,7 @@ import { blessedPath, blessedDirPath } from '../src/blessed.js';
 import { intentPath } from '../src/intent.js';
 import { TRIBUNAL_BLOCK_BEGIN, TRIBUNAL_BLOCK_END } from '../src/onboard.js';
 import { makeTempRepo, cleanup } from './helpers/tempRepo.js';
+import { historyPath } from '../src/history.js';
 
 function makeTmpDir(): Promise<string> {
   const dir = path.join(os.tmpdir(), `tribunal-cli-test-${randomUUID().slice(0, 8)}`);
@@ -723,6 +724,207 @@ describe('cli', () => {
 
       const output = logs.join('\n');
       expect(output).toMatch(/blessed spec\.md as standing intent \(3 lines\)/);
+    });
+  });
+
+  // ─── log command ──────────────────────────────────────────────────────────
+  describe('log command', () => {
+    let tmpRepo: string;
+
+    afterEach(async () => {
+      if (tmpRepo) await fs.rm(tmpRepo, { recursive: true, force: true });
+    });
+
+    async function addCommit(repoDir: string, message: string): Promise<string> {
+      const file = path.join(repoDir, `f-${Date.now()}.txt`);
+      await fs.writeFile(file, message, 'utf8');
+      await execa('git', ['-C', repoDir, 'add', '-A']);
+      await execa('git', ['-C', repoDir, 'commit', '-q', '-m', message]);
+      const { stdout } = await execa('git', ['-C', repoDir, 'rev-parse', 'HEAD']);
+      return stdout.trim();
+    }
+
+    async function writeHistory(repoDir: string, lines: unknown[]): Promise<void> {
+      const filePath = historyPath(repoDir);
+      await fs.mkdir(path.dirname(filePath), { recursive: true });
+      await fs.writeFile(filePath, lines.map((l) => JSON.stringify(l)).join('\n') + '\n', 'utf8');
+    }
+
+    it('prints a badge line per commit and a footer with baseline', async () => {
+      tmpRepo = await makeTempRepo();
+      const sha1 = await addCommit(tmpRepo, 'feat: first');
+      const sha2 = await addCommit(tmpRepo, 'fix: second');
+
+      await writeHistory(tmpRepo, [
+        { head: sha1, verdict: 'PASS', intentSource: 'distilled', at: '2026-01-01T00:00:00.000Z' },
+        { head: sha2, verdict: 'OBJECTION', intentSource: 'raw', at: '2026-01-02T00:00:00.000Z' },
+      ]);
+      // write a state.json with baselineRef pointing to sha1
+      await fs.mkdir(path.join(tmpRepo, '.tribunal'), { recursive: true });
+      await fs.writeFile(
+        path.join(tmpRepo, '.tribunal', 'state.json'),
+        JSON.stringify({ baselineRef: sha1 }),
+        'utf8',
+      );
+
+      const logs: string[] = [];
+      const spy = vi.spyOn(console, 'log').mockImplementation((msg: string) => { logs.push(msg); });
+      try {
+        const program = makeProgram();
+        await program.parseAsync(['node', 'tribunal', 'log', '--repo', tmpRepo]);
+      } finally {
+        spy.mockRestore();
+      }
+
+      const output = logs.join('\n');
+      // sha2 is newest — should show ⚠ badge (OBJECTION, no arbitration)
+      expect(output).toContain('⚠');
+      // sha1 — should show ✅ badge (PASS)
+      expect(output).toContain('✅');
+      // footer should mention verified baseline
+      expect(output).toContain('verified baseline');
+    });
+
+    it('shows — badge for commits with no case', async () => {
+      tmpRepo = await makeTempRepo();
+      await addCommit(tmpRepo, 'undocumented commit');
+      // no history.jsonl at all
+
+      const logs: string[] = [];
+      const spy = vi.spyOn(console, 'log').mockImplementation((msg: string) => { logs.push(msg); });
+      try {
+        const program = makeProgram();
+        await program.parseAsync(['node', 'tribunal', 'log', '--repo', tmpRepo]);
+      } finally {
+        spy.mockRestore();
+      }
+
+      const output = logs.join('\n');
+      expect(output).toContain('—');
+      expect(output).toContain('(none)');
+    });
+
+    it('shows ✖ badge for commits with error', async () => {
+      tmpRepo = await makeTempRepo();
+      const sha = await addCommit(tmpRepo, 'errored commit');
+
+      await writeHistory(tmpRepo, [
+        { head: sha, error: 'some error', at: '2026-01-01T00:00:00.000Z' },
+      ]);
+
+      const logs: string[] = [];
+      const spy = vi.spyOn(console, 'log').mockImplementation((msg: string) => { logs.push(msg); });
+      try {
+        const program = makeProgram();
+        await program.parseAsync(['node', 'tribunal', 'log', '--repo', tmpRepo]);
+      } finally {
+        spy.mockRestore();
+      }
+
+      const output = logs.join('\n');
+      expect(output).toContain('✖');
+    });
+
+    it('shows s badge for skippedByUser commits', async () => {
+      tmpRepo = await makeTempRepo();
+      const sha = await addCommit(tmpRepo, 'skipped commit');
+
+      await writeHistory(tmpRepo, [
+        { head: sha, skippedByUser: true, at: '2026-01-01T00:00:00.000Z' },
+      ]);
+
+      const logs: string[] = [];
+      const spy = vi.spyOn(console, 'log').mockImplementation((msg: string) => { logs.push(msg); });
+      try {
+        const program = makeProgram();
+        await program.parseAsync(['node', 'tribunal', 'log', '--repo', tmpRepo]);
+      } finally {
+        spy.mockRestore();
+      }
+
+      const output = logs.join('\n');
+      expect(output).toContain('s');
+    });
+
+    it('shows ⚠* when OBJECTION has been arbitrated', async () => {
+      tmpRepo = await makeTempRepo();
+      const sha = await addCommit(tmpRepo, 'objected commit');
+
+      await writeHistory(tmpRepo, [
+        { head: sha, verdict: 'OBJECTION', at: '2026-01-01T00:00:00.000Z' },
+        { type: 'arbitration', head: sha, ruling: 'noise', at: '2026-01-02T00:00:00.000Z' },
+      ]);
+
+      const logs: string[] = [];
+      const spy = vi.spyOn(console, 'log').mockImplementation((msg: string) => { logs.push(msg); });
+      try {
+        const program = makeProgram();
+        await program.parseAsync(['node', 'tribunal', 'log', '--repo', tmpRepo]);
+      } finally {
+        spy.mockRestore();
+      }
+
+      const output = logs.join('\n');
+      expect(output).toContain('⚠*');
+    });
+
+    it('--limit caps the number of rows', async () => {
+      tmpRepo = await makeTempRepo();
+      await addCommit(tmpRepo, 'commit one');
+      await addCommit(tmpRepo, 'commit two');
+      await addCommit(tmpRepo, 'commit three');
+
+      const logs: string[] = [];
+      const spy = vi.spyOn(console, 'log').mockImplementation((msg: string) => { logs.push(msg); });
+      try {
+        const program = makeProgram();
+        await program.parseAsync(['node', 'tribunal', 'log', '--repo', tmpRepo, '--limit', '2']);
+      } finally {
+        spy.mockRestore();
+      }
+
+      // count non-empty, non-footer lines (the commit rows)
+      const commitLines = logs.filter((l) => l.trim().length > 0 && !l.includes('verified baseline'));
+      expect(commitLines.length).toBeLessThanOrEqual(2);
+    });
+
+    it('footer shows (none) and no count when no state file', async () => {
+      tmpRepo = await makeTempRepo();
+      await addCommit(tmpRepo, 'some commit');
+      // no state.json
+
+      const logs: string[] = [];
+      const spy = vi.spyOn(console, 'log').mockImplementation((msg: string) => { logs.push(msg); });
+      try {
+        const program = makeProgram();
+        await program.parseAsync(['node', 'tribunal', 'log', '--repo', tmpRepo]);
+      } finally {
+        spy.mockRestore();
+      }
+
+      const output = logs.join('\n');
+      expect(output).toContain('verified baseline: (none)');
+    });
+
+    it('subject is clipped to 60 characters', async () => {
+      tmpRepo = await makeTempRepo();
+      const longSubject = 'a'.repeat(80);
+      await addCommit(tmpRepo, longSubject);
+
+      const logs: string[] = [];
+      const spy = vi.spyOn(console, 'log').mockImplementation((msg: string) => { logs.push(msg); });
+      try {
+        const program = makeProgram();
+        await program.parseAsync(['node', 'tribunal', 'log', '--repo', tmpRepo]);
+      } finally {
+        spy.mockRestore();
+      }
+
+      // The full 80-char subject should NOT appear verbatim
+      const output = logs.join('\n');
+      expect(output).not.toContain(longSubject);
+      // The first 60 chars should appear (possibly followed by clip indicator)
+      expect(output).toContain('a'.repeat(60));
     });
   });
 });

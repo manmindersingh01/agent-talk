@@ -3,7 +3,7 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { execa } from 'execa';
 import { makeTempRepo, cleanup } from './helpers/tempRepo.js';
-import { createWorktree, captureDiff, removeWorktree, captureRangeDiff, commitSubjects, changedFiles, fileAtRef, trackedFiles, type Worktree } from '../src/worktree.js';
+import { createWorktree, captureDiff, removeWorktree, captureRangeDiff, commitSubjects, changedFiles, fileAtRef, trackedFiles, commitLog, countCommits, type Worktree } from '../src/worktree.js';
 
 const repos: string[] = [];
 const worktrees: Array<{ repo: string; wt: Worktree }> = [];
@@ -204,5 +204,92 @@ describe('fileAtRef', () => {
 
     const content = await fileAtRef(repo, head, 'does-not-exist.txt');
     expect(content).toBeNull();
+  });
+});
+
+describe('commitLog', () => {
+  it('returns one entry per commit, newest first', async () => {
+    const repo = await makeTempRepo(); repos.push(repo);
+    // Two additional commits on top of the init commit
+    await fs.writeFile(path.join(repo, 'a.txt'), 'a', 'utf8');
+    await execa('git', ['-C', repo, 'add', '-A']);
+    await execa('git', ['-C', repo, 'commit', '-q', '-m', 'add a']);
+    await fs.writeFile(path.join(repo, 'b.txt'), 'b', 'utf8');
+    await execa('git', ['-C', repo, 'add', '-A']);
+    await execa('git', ['-C', repo, 'commit', '-q', '-m', 'add b']);
+
+    const entries = await commitLog(repo, null, 50);
+    expect(entries.length).toBeGreaterThanOrEqual(3);
+    // Newest first — last committed is 'add b'
+    expect(entries[0]!.subject).toBe('add b');
+    expect(entries[1]!.subject).toBe('add a');
+  });
+
+  it('each entry has sha (40 chars), short (7 chars), subject, at (ISO string)', async () => {
+    const repo = await makeTempRepo(); repos.push(repo);
+    const entries = await commitLog(repo, null, 50);
+    expect(entries.length).toBeGreaterThan(0);
+    const e = entries[0]!;
+    expect(e.sha).toHaveLength(40);
+    expect(e.short).toHaveLength(7);
+    expect(typeof e.subject).toBe('string');
+    // at should be parseable as a date
+    expect(() => new Date(e.at)).not.toThrow();
+    expect(new Date(e.at).getFullYear()).toBeGreaterThan(2000);
+  });
+
+  it('respects limit', async () => {
+    const repo = await makeTempRepo(); repos.push(repo);
+    await fs.writeFile(path.join(repo, 'x.txt'), 'x', 'utf8');
+    await execa('git', ['-C', repo, 'add', '-A']);
+    await execa('git', ['-C', repo, 'commit', '-q', '-m', 'extra']);
+
+    const entries = await commitLog(repo, null, 1);
+    expect(entries).toHaveLength(1);
+    expect(entries[0]!.subject).toBe('extra');
+  });
+
+  it('sinceRef returns only commits after that ref', async () => {
+    const repo = await makeTempRepo(); repos.push(repo);
+    const base = await execa('git', ['-C', repo, 'rev-parse', 'HEAD']).then(({ stdout }) => stdout.trim());
+    await fs.writeFile(path.join(repo, 'after.txt'), 'after', 'utf8');
+    await execa('git', ['-C', repo, 'add', '-A']);
+    await execa('git', ['-C', repo, 'commit', '-q', '-m', 'after base']);
+
+    const entries = await commitLog(repo, base, 50);
+    expect(entries).toHaveLength(1);
+    expect(entries[0]!.subject).toBe('after base');
+    expect(entries[0]!.sha).not.toBe(base);
+  });
+
+  it('sinceRef == HEAD returns empty array', async () => {
+    const repo = await makeTempRepo(); repos.push(repo);
+    const head = await execa('git', ['-C', repo, 'rev-parse', 'HEAD']).then(({ stdout }) => stdout.trim());
+    const entries = await commitLog(repo, head, 50);
+    expect(entries).toEqual([]);
+  });
+});
+
+describe('countCommits', () => {
+  it('returns 0 when base === head', async () => {
+    const repo = await makeTempRepo(); repos.push(repo);
+    const head = await execa('git', ['-C', repo, 'rev-parse', 'HEAD']).then(({ stdout }) => stdout.trim());
+    const n = await countCommits(repo, head, head);
+    expect(n).toBe(0);
+  });
+
+  it('returns correct count for commits ahead', async () => {
+    const repo = await makeTempRepo(); repos.push(repo);
+    const base = await execa('git', ['-C', repo, 'rev-parse', 'HEAD']).then(({ stdout }) => stdout.trim());
+    await fs.writeFile(path.join(repo, 'one.txt'), '1', 'utf8');
+    await execa('git', ['-C', repo, 'add', '-A']);
+    await execa('git', ['-C', repo, 'commit', '-q', '-m', 'one']);
+    await fs.writeFile(path.join(repo, 'two.txt'), '2', 'utf8');
+    await execa('git', ['-C', repo, 'add', '-A']);
+    await execa('git', ['-C', repo, 'commit', '-q', '-m', 'two']);
+    const head = await execa('git', ['-C', repo, 'rev-parse', 'HEAD']).then(({ stdout }) => stdout.trim());
+
+    const n = await countCommits(repo, base, head);
+    expect(n).toBe(2);
   });
 });
