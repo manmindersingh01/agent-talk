@@ -229,7 +229,13 @@ describe('runAudit', () => {
       .mockResolvedValueOnce(BASE_SHA);
     const loadCases = vi.fn().mockResolvedValue([priorCase]);
 
-    const { deps, historyRecords } = makeDeps({ resolveRef, loadCases });
+    // Real verifyDelta echoes the injected contract — the fake must too, since
+    // the record's goal is the goal ACTUALLY judged (resolvedContract.goal).
+    const verifyDelta = vi.fn().mockImplementation(async (opts: { contract?: { goal: string } }) => ({
+      ...PASS_OUTCOME,
+      contract: opts.contract ?? PASS_OUTCOME.contract,
+    }));
+    const { deps, historyRecords } = makeDeps({ resolveRef, loadCases, verifyDelta });
     await runAudit('/repo', 'abc123', deps);
 
     const record = historyRecords[0] as Record<string, unknown>;
@@ -247,9 +253,10 @@ describe('runAudit', () => {
     await runAudit('/repo', 'abc123', deps);
 
     const record = historyRecords[0] as Record<string, unknown>;
-    // No-case + no intent entries → Task 2 reconstruction falls back to "audit (commit messages)"
+    // No-case + no intent entries → Task 2 reconstruction falls back to "audit (commit messages)";
+    // the record still carries the goal actually judged (verifyDelta's fallback contract).
     expect(String(record['intentSource'])).toContain('commit messages');
-    expect(record['goal']).toBeUndefined();
+    expect(record['goal']).toBe('original goal');
   });
 
   it('OBJECTION history record includes objectionClass and evidence (Fix 2)', async () => {
