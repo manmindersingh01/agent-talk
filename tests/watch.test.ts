@@ -15,8 +15,8 @@ import type { AgentName } from '../src/config.js';
 // Helpers
 // ---------------------------------------------------------------------------
 
-const FAKE_CONFIG: Config = { worker: 'claude', observer: 'codex', mode: 'approval', specPath: 'spec.md' };
-const FAKE_CONFIG_AUTO: Config = { worker: 'claude', observer: 'codex', mode: 'auto', specPath: 'spec.md' };
+const FAKE_CONFIG: Config = { worker: 'claude', observer: 'codex', mode: 'approval', specPatterns: ['spec.md'] };
+const FAKE_CONFIG_AUTO: Config = { worker: 'claude', observer: 'codex', mode: 'auto', specPatterns: ['spec.md'] };
 const BASE_SHA = 'aaaaaaaaaa';
 const HEAD_SHA = 'bbbbbbbbbb';
 

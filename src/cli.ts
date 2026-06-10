@@ -231,7 +231,7 @@ export function makeProgram(
         console.warn(`⚠️  worker and observer are the same vendor — independence is zero; this gate is weak`);
       }
 
-      await saveConfig(repoDir, { worker, observer, mode, specPath: 'spec.md' });
+      await saveConfig(repoDir, { worker, observer, mode, specPatterns: ['spec.md'] });
 
       const modified = await ensureTribunalIgnored(repoDir);
       if (modified) {
@@ -258,9 +258,10 @@ export function makeProgram(
 
       console.log(`config saved to ${configPath(repoDir)}`);
 
-      // Spec-blessing onboarding: load saved config to get specPath
+      // Spec-blessing onboarding: load saved config to get specPatterns
       const savedConfig = await loadConfig(repoDir);
-      const specPath = savedConfig?.specPath ?? 'spec.md';
+      // TODO(task4): full multi-file handling
+      const specPath = savedConfig?.specPatterns[0] ?? 'spec.md';
       const specFilePath = path.join(repoDir, specPath);
       const blessedFilePath = path.join(repoDir, TRIBUNAL_LOCAL_DIR, 'blessed.md');
 

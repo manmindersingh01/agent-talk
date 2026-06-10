@@ -6,7 +6,7 @@ import type { Config } from '../src/config.js';
 // Helpers
 // ---------------------------------------------------------------------------
 
-const FAKE_CONFIG: Config = { worker: 'claude', observer: 'codex', mode: 'approval', specPath: 'spec.md' };
+const FAKE_CONFIG: Config = { worker: 'claude', observer: 'codex', mode: 'approval', specPatterns: ['spec.md'] };
 const REPO_DIR = '/tmp/my-repo';
 const TRIBUNAL_BIN = 'node /usr/local/bin/tribunal.js';
 
@@ -164,7 +164,7 @@ describe('launchChat', () => {
   it('uses WORKER_CLI for codex worker', async () => {
     const spawnCalls: string[][] = [];
     const { deps } = makeDeps({
-      loadConfig: async () => ({ worker: 'codex', observer: 'claude', mode: 'approval' as const, specPath: 'spec.md' }),
+      loadConfig: async () => ({ worker: 'codex', observer: 'claude', mode: 'approval' as const, specPatterns: ['spec.md'] }),
       spawnTmux: async (args: string[]) => { spawnCalls.push(args); },
     });
     await launchChat(REPO_DIR, TRIBUNAL_BIN, deps);

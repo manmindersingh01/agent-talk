@@ -1,6 +1,7 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
+import { DEFAULT_SPEC_PATTERNS } from './specmatch.js';
 
 /**
  * Per-repo metadata directory (.tribunal/) — stored inside the target repo.
@@ -18,13 +19,34 @@ export type AgentName = z.infer<typeof AgentNameSchema>;
 export const ModeSchema = z.enum(['approval', 'auto']);
 export type Mode = z.infer<typeof ModeSchema>;
 
-export const ConfigSchema = z.object({
+const ConfigSchemaInner = z.object({
   worker: AgentNameSchema,
   observer: AgentNameSchema,
   mode: ModeSchema.default('approval'),
-  specPath: z.string().min(1).default('spec.md'),
+  specPatterns: z.array(z.string().min(1)).min(1).default(DEFAULT_SPEC_PATTERNS),
 });
-export type Config = z.infer<typeof ConfigSchema>;
+
+/**
+ * Backward-compat: if an old config JSON has `specPath` (string) and no
+ * `specPatterns`, transform it before validation so old saved configs parse.
+ * The legacy `specPath` key never persists on next save.
+ */
+export const ConfigSchema = z.preprocess((input) => {
+  if (
+    input !== null &&
+    typeof input === 'object' &&
+    !Array.isArray(input)
+  ) {
+    const obj = input as Record<string, unknown>;
+    if (typeof obj['specPath'] === 'string' && obj['specPatterns'] === undefined) {
+      const { specPath, ...rest } = obj;
+      return { ...rest, specPatterns: [specPath] };
+    }
+  }
+  return input;
+}, ConfigSchemaInner);
+
+export type Config = z.infer<typeof ConfigSchemaInner>;
 
 export function configPath(repoDir: string): string {
   return path.join(repoDir, TRIBUNAL_LOCAL_DIR, 'config.json');

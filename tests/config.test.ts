@@ -13,6 +13,7 @@ import {
   saveConfig,
   ensureTribunalIgnored,
 } from '../src/config.js';
+import { DEFAULT_SPEC_PATTERNS } from '../src/specmatch.js';
 
 function makeTmpDir(): Promise<string> {
   const dir = path.join(os.tmpdir(), `tribunal-config-test-${randomUUID().slice(0, 8)}`);
@@ -68,7 +69,7 @@ describe('config module', () => {
         worker: 'claude',
         observer: 'codex',
         mode: 'approval',
-        specPath: 'spec.md',
+        specPatterns: DEFAULT_SPEC_PATTERNS,
       });
     });
 
@@ -85,23 +86,33 @@ describe('config module', () => {
     it('round-trip with mode auto', () => {
       const config = { worker: 'claude', observer: 'codex', mode: 'auto' } as const;
       const parsed = ConfigSchema.parse(config);
-      expect(parsed).toEqual({ worker: 'claude', observer: 'codex', mode: 'auto', specPath: 'spec.md' });
+      expect(parsed).toEqual({ worker: 'claude', observer: 'codex', mode: 'auto', specPatterns: DEFAULT_SPEC_PATTERNS });
     });
 
-    it('specPath defaults to spec.md on old configs without specPath', () => {
+    it('fills DEFAULT_SPEC_PATTERNS when no specPatterns or specPath provided', () => {
       const oldConfig = { worker: 'claude', observer: 'codex' };
       const parsed = ConfigSchema.parse(oldConfig);
-      expect(parsed.specPath).toBe('spec.md');
+      expect(parsed.specPatterns).toEqual(DEFAULT_SPEC_PATTERNS);
     });
 
-    it('round-trips a custom specPath value', () => {
-      const config = { worker: 'claude', observer: 'codex', specPath: 'docs/spec.md' };
+    it('backward compat: legacy {specPath: "custom.md"} parses → specPatterns: ["custom.md"]', () => {
+      const legacy = { worker: 'claude', observer: 'codex', mode: 'approval', specPath: 'custom.md' };
+      const parsed = ConfigSchema.parse(legacy);
+      expect(parsed.specPatterns).toEqual(['custom.md']);
+    });
+
+    it('round-trips a custom specPatterns array', () => {
+      const config = { worker: 'claude', observer: 'codex', specPatterns: ['docs/spec.md', 'specs/**/*.md'] };
       const parsed = ConfigSchema.parse(config);
-      expect(parsed.specPath).toBe('docs/spec.md');
+      expect(parsed.specPatterns).toEqual(['docs/spec.md', 'specs/**/*.md']);
     });
 
-    it('rejects empty string specPath', () => {
-      expect(() => ConfigSchema.parse({ worker: 'claude', observer: 'codex', specPath: '' })).toThrow();
+    it('rejects empty specPatterns array', () => {
+      expect(() => ConfigSchema.parse({ worker: 'claude', observer: 'codex', specPatterns: [] })).toThrow();
+    });
+
+    it('rejects specPatterns array with empty string entry', () => {
+      expect(() => ConfigSchema.parse({ worker: 'claude', observer: 'codex', specPatterns: [''] })).toThrow();
     });
   });
 
@@ -119,23 +130,31 @@ describe('config module', () => {
 
   describe('saveConfig / loadConfig round-trip', () => {
     it('saves then loads back the exact config', async () => {
-      const config = { worker: 'claude' as const, observer: 'codex' as const, mode: 'approval' as const, specPath: 'spec.md' as const };
+      const config = { worker: 'claude' as const, observer: 'codex' as const, mode: 'approval' as const, specPatterns: ['spec.md'] as [string] };
       await saveConfig(tmpDir, config);
       const loaded = await loadConfig(tmpDir);
       expect(loaded).toEqual(config);
     });
 
-    it('loading an old config without specPath adds the default spec.md', async () => {
-      // Write a config JSON without specPath (old format)
+    it('loading an old config without specPatterns fills DEFAULT_SPEC_PATTERNS', async () => {
+      // Write a config JSON without specPatterns (old format)
       const dir = path.join(tmpDir, TRIBUNAL_LOCAL_DIR);
       await fs.mkdir(dir, { recursive: true });
       await fs.writeFile(path.join(dir, 'config.json'), JSON.stringify({ worker: 'claude', observer: 'codex', mode: 'approval' }), 'utf8');
       const loaded = await loadConfig(tmpDir);
-      expect(loaded?.specPath).toBe('spec.md');
+      expect(loaded?.specPatterns).toEqual(DEFAULT_SPEC_PATTERNS);
+    });
+
+    it('loading an old config with specPath migrates to specPatterns', async () => {
+      const dir = path.join(tmpDir, TRIBUNAL_LOCAL_DIR);
+      await fs.mkdir(dir, { recursive: true });
+      await fs.writeFile(path.join(dir, 'config.json'), JSON.stringify({ worker: 'claude', observer: 'codex', mode: 'approval', specPath: 'custom.md' }), 'utf8');
+      const loaded = await loadConfig(tmpDir);
+      expect(loaded?.specPatterns).toEqual(['custom.md']);
     });
 
     it('writes pretty-printed JSON', async () => {
-      await saveConfig(tmpDir, { worker: 'codex', observer: 'claude', mode: 'approval', specPath: 'spec.md' });
+      await saveConfig(tmpDir, { worker: 'codex', observer: 'claude', mode: 'approval', specPatterns: DEFAULT_SPEC_PATTERNS });
       const raw = await fs.readFile(configPath(tmpDir), 'utf8');
       // Pretty JSON contains newlines and spaces
       expect(raw).toContain('\n');

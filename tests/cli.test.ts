@@ -122,7 +122,7 @@ describe('cli', () => {
         spy.mockRestore();
       }
       const config = await loadConfig(tmpDir);
-      expect(config).toEqual({ worker: 'codex', observer: 'claude', mode: 'approval', specPath: 'spec.md' });
+      expect(config).toEqual({ worker: 'codex', observer: 'claude', mode: 'approval', specPatterns: expect.arrayContaining(['spec.md']) });
       // gitignore should be updated
       const gitignore = await fs.readFile(path.join(tmpDir, '.gitignore'), 'utf8');
       expect(gitignore).toContain('.tribunal/');
@@ -161,7 +161,7 @@ describe('cli', () => {
         spy.mockRestore();
       }
       const config = await loadConfig(tmpDir);
-      expect(config).toEqual({ worker: 'claude', observer: 'codex', mode: 'approval', specPath: 'spec.md' });
+      expect(config).toEqual({ worker: 'claude', observer: 'codex', mode: 'approval', specPatterns: expect.arrayContaining(['spec.md']) });
       expect(answers).toHaveLength(3); // prompted for worker, observer, and mode (no spec.md → no spec question)
     });
 

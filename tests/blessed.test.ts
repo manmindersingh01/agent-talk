@@ -3,7 +3,7 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { randomUUID } from 'node:crypto';
-import { blessedPath, loadBlessed, saveBlessed } from '../src/blessed.js';
+import { blessedPath, loadBlessed, saveBlessed, blessedDirPath, saveBlessedFile, loadStandingIntent } from '../src/blessed.js';
 
 function makeTmpDir(): Promise<string> {
   const dir = path.join(os.tmpdir(), `tribunal-blessed-test-${randomUUID().slice(0, 8)}`);
@@ -129,6 +129,125 @@ describe('blessed module', () => {
 
       // Reading a directory as a file should throw
       await expect(loadBlessed(tmpDir)).rejects.toThrow();
+    });
+  });
+
+  describe('blessedDirPath', () => {
+    it('returns <repoDir>/.tribunal/blessed/', () => {
+      expect(blessedDirPath('/some/repo')).toBe(path.join('/some/repo', '.tribunal', 'blessed'));
+    });
+  });
+
+  describe('saveBlessedFile', () => {
+    it('writes nested file with header and creates directories', async () => {
+      tmpDir = await makeTmpDir();
+      await saveBlessedFile(tmpDir, 'docs/spec.md', 'spec content', 'HEAD~1');
+
+      const written = await fs.readFile(path.join(blessedDirPath(tmpDir), 'docs', 'spec.md'), 'utf8');
+      expect(written).toMatch(/^<!-- blessed from HEAD~1 at/);
+      expect(written).toContain('spec content');
+    });
+
+    it('includes ISO timestamp in header', async () => {
+      tmpDir = await makeTmpDir();
+      const before = new Date().toISOString();
+      await saveBlessedFile(tmpDir, 'spec.md', 'content', 'abc123');
+      const after = new Date().toISOString();
+
+      const written = await fs.readFile(path.join(blessedDirPath(tmpDir), 'spec.md'), 'utf8');
+      const match = written.match(/<!-- blessed from .* at (\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z) -->/);
+      expect(match).toBeTruthy();
+      const ts = match![1]!;
+      expect(ts >= before).toBe(true);
+      expect(ts <= after).toBe(true);
+    });
+
+    it('round-trip: header stripped on read back', async () => {
+      tmpDir = await makeTmpDir();
+      await saveBlessedFile(tmpDir, 'spec.md', 'my content', 'abc');
+      const written = await fs.readFile(path.join(blessedDirPath(tmpDir), 'spec.md'), 'utf8');
+      const lines = written.split('\n');
+      // Strip first line if it is a header
+      if (lines[0]!.startsWith('<!-- blessed from')) lines.shift();
+      const content = lines.join('\n').trim();
+      expect(content).toBe('my content');
+    });
+
+    it('throws for absolute relPath', async () => {
+      tmpDir = await makeTmpDir();
+      await expect(saveBlessedFile(tmpDir, '/abs.md', 'c', 'src')).rejects.toThrow();
+    });
+
+    it('throws for relPath containing .. segment', async () => {
+      tmpDir = await makeTmpDir();
+      await expect(saveBlessedFile(tmpDir, '../x.md', 'c', 'src')).rejects.toThrow();
+    });
+
+    it('throws for relPath with embedded .. segment', async () => {
+      tmpDir = await makeTmpDir();
+      await expect(saveBlessedFile(tmpDir, 'a/../../x.md', 'c', 'src')).rejects.toThrow();
+    });
+  });
+
+  describe('loadStandingIntent', () => {
+    it('returns null when nothing is blessed', async () => {
+      tmpDir = await makeTmpDir();
+      const result = await loadStandingIntent(tmpDir);
+      expect(result).toBeNull();
+    });
+
+    it('returns legacy blessed.md content as first section when present', async () => {
+      tmpDir = await makeTmpDir();
+      await saveBlessed(tmpDir, 'legacy content', '/legacy.md');
+      const result = await loadStandingIntent(tmpDir);
+      expect(result).toContain('## (legacy blessed.md)');
+      expect(result).toContain('legacy content');
+    });
+
+    it('combines legacy blessed.md + tree files in path order with headers', async () => {
+      tmpDir = await makeTmpDir();
+      await saveBlessed(tmpDir, 'legacy intent', '/old.md');
+      await saveBlessedFile(tmpDir, 'a/spec.md', 'spec A content', 'ref1');
+      await saveBlessedFile(tmpDir, 'b/spec.md', 'spec B content', 'ref2');
+
+      const result = await loadStandingIntent(tmpDir);
+      expect(result).not.toBeNull();
+      // legacy section first
+      expect(result!.indexOf('## (legacy blessed.md)')).toBeLessThan(result!.indexOf('## a/spec.md'));
+      // a/spec.md before b/spec.md (sorted)
+      expect(result!.indexOf('## a/spec.md')).toBeLessThan(result!.indexOf('## b/spec.md'));
+      // content present, no header lines from the files themselves
+      expect(result).toContain('spec A content');
+      expect(result).toContain('spec B content');
+      expect(result!.match(/<!-- blessed from/g)).toBeNull();
+    });
+
+    it('strips header line from each tree file', async () => {
+      tmpDir = await makeTmpDir();
+      await saveBlessedFile(tmpDir, 'spec.md', 'clean content', 'ref');
+      const result = await loadStandingIntent(tmpDir);
+      expect(result).not.toContain('<!-- blessed from');
+      expect(result).toContain('clean content');
+    });
+
+    it('truncates at maxChars and appends truncation note', async () => {
+      tmpDir = await makeTmpDir();
+      const longContent = 'x'.repeat(200);
+      await saveBlessedFile(tmpDir, 'spec.md', longContent, 'ref');
+
+      const result = await loadStandingIntent(tmpDir, 50);
+      expect(result).not.toBeNull();
+      expect(result!.endsWith('\n[standing intent truncated]')).toBe(true);
+      expect(result!.length).toBeLessThanOrEqual(50 + '\n[standing intent truncated]'.length);
+    });
+
+    it('returns just tree files (no legacy) when only saveBlessedFile used', async () => {
+      tmpDir = await makeTmpDir();
+      await saveBlessedFile(tmpDir, 'docs/spec.md', 'doc spec content', 'ref');
+      const result = await loadStandingIntent(tmpDir);
+      expect(result).toContain('## docs/spec.md');
+      expect(result).toContain('doc spec content');
+      expect(result).not.toContain('## (legacy blessed.md)');
     });
   });
 });

@@ -124,7 +124,8 @@ export async function startWatch(repoDir: string, deps: WatchDeps): Promise<Watc
     // Errors are non-fatal: skip spec lifecycle for this gate only.
     let specChanged = false;
     try {
-      specChanged = (await changedFiles(repoDir, base, head)).includes(config.specPath);
+      // TODO(task4): full multi-file handling
+      specChanged = (await changedFiles(repoDir, base, head)).includes(config.specPatterns[0] ?? 'spec.md');
     } catch {
       out('⚠ could not list changed files — spec lifecycle skipped this gate');
     }
@@ -186,7 +187,8 @@ export async function startWatch(repoDir: string, deps: WatchDeps): Promise<Watc
           lines.push(`  unresolved: ${unresolved.join('; ')}`);
         }
         if (specChanged) {
-          lines.push(`  note: this commit updates ${config.specPath} — it will be blessed on PASS`);
+          // TODO(task4): full multi-file handling
+          lines.push(`  note: this commit updates ${config.specPatterns[0] ?? 'spec.md'} — it will be blessed on PASS`);
         }
         lines.push(`  Enter=accept · type the correct intent · s=skip this gate > `);
         question = lines.join('\n');
@@ -195,7 +197,8 @@ export async function startWatch(repoDir: string, deps: WatchDeps): Promise<Watc
         if (specChanged) {
           // Fallback contract is not user-authored — the guardrail will refuse to
           // bless. Tell the truth, and how to fix it, at the decision point.
-          noContractLines.push(`  note: this commit updates ${config.specPath} — it will NOT be blessed (no captured user intent); type the intent to bless it`);
+          // TODO(task4): full multi-file handling
+          noContractLines.push(`  note: this commit updates ${config.specPatterns[0] ?? 'spec.md'} — it will NOT be blessed (no captured user intent); type the intent to bless it`);
         }
         noContractLines.push(`  Enter=accept · type the correct intent · s=skip this gate > `);
         question = noContractLines.join('\n');
@@ -338,20 +341,24 @@ export async function startWatch(repoDir: string, deps: WatchDeps): Promise<Watc
       let specBlessed = false;
       if (specChanged && userAuthoredIntent) {
         try {
-          const content = await fileAtRef(repoDir, head, config.specPath);
+          // TODO(task4): full multi-file handling
+          const specPathShim = config.specPatterns[0] ?? 'spec.md';
+          const content = await fileAtRef(repoDir, head, specPathShim);
           if (content !== null && content.trim() !== '') {
-            await saveBlessed(repoDir, content, config.specPath);
+            await saveBlessed(repoDir, content, specPathShim);
             specBlessed = true;
-            out(`▸ ${config.specPath} updated and blessed as standing intent`);
+            out(`▸ ${specPathShim} updated and blessed as standing intent`);
           } else {
-            out(`▸ ${config.specPath} changed but absent/empty at HEAD — not blessed`);
+            out(`▸ ${specPathShim} changed but absent/empty at HEAD — not blessed`);
           }
         } catch {
-          out(`⚠ failed to bless ${config.specPath} — gate outcome unaffected`);
+          // TODO(task4): full multi-file handling
+          out(`⚠ failed to bless ${config.specPatterns[0] ?? 'spec.md'} — gate outcome unaffected`);
         }
       } else if (specChanged) {
         // Spec changed but no user-authored intent to anchor the bless — flag it.
-        out(`⚠ ${config.specPath} changed but NOT blessed — no captured user intent to verify it against`);
+        // TODO(task4): full multi-file handling
+        out(`⚠ ${config.specPatterns[0] ?? 'spec.md'} changed but NOT blessed — no captured user intent to verify it against`);
       }
 
       await appendHistory(repoDir, {
@@ -384,7 +391,8 @@ export async function startWatch(repoDir: string, deps: WatchDeps): Promise<Watc
       );
       out(`▸ baseline stays at ${short(base)} — objection must be resolved`);
       if (specChanged) {
-        out(`▸ ${config.specPath} changed but unblessed (objection)`);
+        // TODO(task4): full multi-file handling
+        out(`▸ ${config.specPatterns[0] ?? 'spec.md'} changed but unblessed (objection)`);
       }
       await appendHistory(repoDir, {
         at: new Date().toISOString(),
