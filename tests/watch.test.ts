@@ -1528,4 +1528,32 @@ describe('startWatch — Task 1: full-contract checkpoints', () => {
     // No user-authored contract → no contract field
     expect(rec['contract']).toBeUndefined();
   });
+
+  it('raw-fallback with 2000-char prompt: each persisted criterion is clipped to ≤500 chars', async () => {
+    const longPrompt = 'x'.repeat(2000);
+    const historyRecords: unknown[] = [];
+    const nullDistill: DistillFn = vi.fn().mockResolvedValue(null);
+
+    const { deps, invokeHandler } = makeDeps({
+      loadConfig: async () => FAKE_CONFIG_AUTO,
+      loadIntentSince: vi.fn().mockResolvedValue([
+        { at: '2026-06-10T10:00:00.000Z', prompt: longPrompt },
+      ]),
+      verifyDelta: vi.fn().mockResolvedValue(PASS_OUTCOME),
+      makeDistill: vi.fn(() => nullDistill),
+      appendHistory: async (_repoDir, record) => { historyRecords.push(record); },
+    });
+
+    await startWatch('/repo', deps);
+    await invokeHandler(HEAD_SHA);
+
+    const rec = historyRecords[0] as Record<string, unknown>;
+    expect(rec['contract']).toBeDefined();
+    const c = rec['contract'] as Record<string, unknown>;
+    const criteria = c['acceptanceCriteria'] as string[];
+    expect(Array.isArray(criteria)).toBe(true);
+    for (const criterion of criteria) {
+      expect(criterion.length).toBeLessThanOrEqual(500);
+    }
+  });
 });

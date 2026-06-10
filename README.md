@@ -71,6 +71,8 @@ Chat in real Claude Code (or Codex) exactly as normal; `tribunal watch` runs alo
 ```bash
 # one-time, in your repo
 tribunal init                 # pick worker + observer (or --worker claude --observer codex)
+                              # init offers to auto-commit its onboarding files (hook, CLAUDE.md block)
+                              # so they don't pollute the first gate: --commit-onboarding / --no-commit-onboarding
 
 # option A: one command (needs tmux: brew install tmux)
 tribunal chat                 # left pane: your worker chat | right pane: the watch feed
@@ -217,6 +219,30 @@ Options:
 - `--remote origin` — specify target remote (default: origin)
 - `--branch X` — push to a specific branch (default: current branch)
 - `--force` — override blockage (for known-good commits or emergency bypass)
+
+### `tribunal ship [--remote origin] [--branch X] [--dry-run]`
+
+Ship verified work end-to-end: gate first (same coverage rules as `tribunal push`, NO `--force` — that stays with `tribunal push --force`), then hand your configured WORKER agent an interactive session with a full publish brief.
+
+The publish brief contains:
+- The verified commits to publish (goals, badges, remote/upstream state)
+- Whether `gh` CLI is available
+- Standing instructions: push, set upstream if missing, open PRs when appropriate, draft PR descriptions from the verified goals, and **ASK the user when anything is ambiguous** (target branch, diverged remote, protected branch, etc.)
+
+The agent pushes, sets upstream, and opens PRs on your behalf. It never rewrites history and never pushes commits beyond the verified set.
+
+```bash
+$ tribunal ship
+▸ handing off to claude — it can ask you questions and will publish
+
+$ tribunal ship --dry-run
+# prints the publish brief without spawning — inspect what the agent will see
+```
+
+Options:
+- `--remote origin` — specify target remote (default: origin)
+- `--branch X` — specify target branch (default: current branch)
+- `--dry-run` — print the publish brief without spawning the agent
 
 ### Example: catching up on a feature branch
 

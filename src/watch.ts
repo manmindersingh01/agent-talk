@@ -56,6 +56,15 @@ function joinGoal(prompts: string[]): string {
   return joined.length > 500 ? joined.slice(0, 500) : joined;
 }
 
+/**
+ * Clip a single criterion string to 500 chars.
+ * Used on the raw-fallback path so a distill outage cannot dump pasted logs
+ * wholesale into persisted history.
+ */
+function clipCriterion(s: string): string {
+  return s.length > 500 ? s.slice(0, 500) : s;
+}
+
 
 export async function startWatch(repoDir: string, deps: WatchDeps): Promise<Watcher> {
   const {
@@ -138,8 +147,10 @@ export async function startWatch(repoDir: string, deps: WatchDeps): Promise<Watc
         unresolvedCount = tier1Contract.unresolved?.length ?? 0;
       } else {
         // Graceful fallback: raw-join
+        // Clip each criterion to 500 chars so a distill outage cannot dump
+        // pasted logs wholesale into persisted history.
         const goal = joinGoal(prompts);
-        contract = { goal, acceptanceCriteria: prompts };
+        contract = { goal, acceptanceCriteria: prompts.map(clipCriterion) };
         intentSource = 'user-prompts (raw fallback)';
       }
     } else {
