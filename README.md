@@ -137,7 +137,116 @@ Behavior:
 - Agent runs have a 10-minute hard timeout
 - Advisory-only — nothing blocks your work
 
-## Scope
+## Coming back: review, re-audit, arbitrate, ship
+
+When you return to a branch with unverified commits or objections, you have four commands to catch up and decide what to ship.
+
+### `tribunal log`
+
+Shows every commit since the baseline with its verdict badge and verification distance.
+
+```
+2a5f3c2  ✅  bump version        [baseline]
+8b1d7e4  ✅  add dark mode       +1
+5c2e8f1  ⚠️   fix nav (objection) +2
+a9d3b5e  -    draft tooltip      +3
+f7e1c2a  *    arbitrated: spec-gap +4
+```
+
+Meanings:
+- `✅` — PASS (observer said this commit meets intent)
+- `⚠️` — OBJECTION (observer flagged a spec gap, real bug, noise, or contract ambiguity)
+- `-` — not yet verified (queued for next `tribunal review`)
+- `*` — arbitrated (you ruled on an objection; the ruling is stored in `.tribunal/history.jsonl`)
+
+The rightmost number is "commits ahead of verified baseline."
+
+### `tribunal review`
+
+Interactive catch-up: step through unverified or objected commits, one per screen.
+
+```
+$ tribunal review
+═══════════════════════════════════════════════════════════════
+Commit: 8b1d7e4 (add dark mode)
+Verdict: ⚠️  OBJECTION — spec-gap
+Goal: User should be able to toggle theme
+Evidence: CSS added but no toggle button found
+Spec changes: none
+Open questions: where should the toggle live?
+═══════════════════════════════════════════════════════════════
+
+Actions: [Enter] next  [d]iff  [a] re-audit  [v] arbitrate  [b] branch  [q]uit
+```
+
+Commands:
+- **Enter** — accept this verdict (move to next commit)
+- **d** — show git diff for this commit
+- **a** — re-run the observer against this commit's ORIGINAL intent (never touches baseline)
+- **v** — you rule on the objection; pick: `real-bug` | `spec-gap` | `noise` | `contract-ambiguity`; your ruling is recorded in `.tribunal/history.jsonl` as the ground truth
+- **b** — branch from this commit (useful if you want to edit/rebase before deciding)
+- **q** — quit (unprocessed commits stay in queue)
+
+### `tribunal audit <sha|a..b>`
+
+Re-run the observer on any commit or range against its ORIGINAL intent. Never touches the baseline or verdict history — purely exploratory.
+
+```bash
+tribunal audit 8b1d7e4          # re-audit one commit
+tribunal audit 2a5f3c2..HEAD   # re-audit all commits since baseline
+```
+
+Use this when you want to know "what would the observer say NOW about this commit?" (e.g., after you've fixed the underlying code).
+
+### `tribunal push [--remote origin] [--branch X] [--force]`
+
+Push commits to a branch, but only if they're verified (PASS), baseline-covered, or you've arbitrated them. Lists exactly what's blocking. GitHub auth/remotes stay with git/gh; Tribunal only gates.
+
+```bash
+$ tribunal push
+✖ Cannot push: 3 commits unverified (run tribunal review)
+  5c2e8f1 ⚠️  fix nav (objection — spec-gap)
+  a9d3b5e -   draft tooltip (not verified)
+  f7e1c2a *   arbitrated: spec-gap (OK to push)
+
+$ tribunal push --force
+✅ Pushed 3 commits to origin/my-branch
+```
+
+Options:
+- `--remote origin` — specify target remote (default: origin)
+- `--branch X` — push to a specific branch (default: current branch)
+- `--force` — override blockage (for known-good commits or emergency bypass)
+
+### Example: catching up on a feature branch
+
+```
+$ tribunal log
+abc1234  ✅  init schema      [baseline]
+def5678  ⚠️  add user type    +1
+ghi9abc  -   add endpoint     +2
+
+$ tribunal review
+[1/2] Commit: def5678 (add user type)
+Verdict: ⚠️  OBJECTION — spec-gap
+Goal: Add a User GraphQL type
+Evidence: Type added, but `email` field is missing per spec
+Spec changes: none
+> d (show diff)
+> a (re-audit — observer says PASS this time after manual review)
+> v (rule: noise — this field wasn't required, I checked the spec)
+✔ Recorded: spec-gap objection → you ruled noise
+
+[2/2] Commit: ghi9abc (add endpoint)
+Verdict: - (not yet verified)
+> a (re-audit)
+[observer] PASS
+> Enter (accept)
+✔ Baseline advanced to ghi9abc
+
+$ tribunal push
+✅ Pushed 2 commits to origin/feature-x
+```
 
 Skeleton only. NOT YET: SQLite state machine, two-phase blind adversary with conductor-run
 tests, real two-tier contract, selective gating, onboarding. See
