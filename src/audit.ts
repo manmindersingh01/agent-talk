@@ -157,7 +157,7 @@ export async function runAudit(
       skipped: true,
       elapsedMs,
       intentSource: label,
-      ...(priorCase?.goal ? { goal: priorCase.goal } : {}),
+      ...(contract?.goal ? { goal: contract.goal } : priorCase?.goal ? { goal: priorCase.goal } : {}),
       ...(contract !== undefined ? { contract } : {}),
       audit: true,
     });
@@ -199,7 +199,7 @@ export async function runAudit(
     base,
     head,
     verdict: verdict.status,
-    ...(priorCase?.goal ? { goal: priorCase.goal } : {}),
+    goal: resolvedContract.goal,
     ...(contract !== undefined ? { contract } : {}),
     elapsedMs,
     intentSource: label,
