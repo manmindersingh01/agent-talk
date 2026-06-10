@@ -39,12 +39,15 @@ import { commitsWithCases, loadCases, appendArbitration } from './cases.js';
 import { countCommits } from './worktree.js';
 import { runReview } from './review.js';
 import type { ReviewDeps } from './review.js';
+import { runPush, realPushGit } from './push.js';
+import type { PushDeps } from './push.js';
 
 export type RunFn = (opts: RunOptions) => Promise<RunOutcome>;
 export type StartWatchFn = typeof startWatch;
 export type LaunchChatFn = (repoDir: string, tribunalBin: string, deps: ChatDeps) => Promise<void>;
 export type RunAuditFn = typeof runAudit;
 export type RunReviewFn = typeof runReview;
+export type RunPushFn = typeof runPush;
 
 /**
  * Injectable stdin reader for the capture-intent hook command.
@@ -170,6 +173,7 @@ export function makeProgram(
   readStdin: ReadStdinFn = makeDefaultReadStdin(),
   runAuditImpl: RunAuditFn = runAudit,
   runReviewImpl: RunReviewFn = runReview,
+  runPushImpl: RunPushFn = runPush,
 ): Command {
   const program = new Command();
   program
@@ -567,6 +571,36 @@ export function makeProgram(
       };
 
       await runReviewImpl(repoDir, sinceRef, deps);
+    });
+
+  // ── push ───────────────────────────────────────────────────────────────
+
+  program
+    .command('push')
+    .description('Gate `git push` — refuses unverified work unless --force is set')
+    .option('--repo <dir>', 'target repo directory', process.cwd())
+    .option('--remote <r>', 'git remote name', 'origin')
+    .option('--branch <b>', 'branch to push (default: current branch)')
+    .option('--force', 'push despite unverified commits (with warning)', false)
+    .action(async (options: { repo: string; remote: string; branch?: string; force: boolean }) => {
+      const repoDir = options.repo;
+
+      const deps: PushDeps = {
+        loadState,
+        loadCases,
+        git: realPushGit,
+        out: (s: string) => console.log(s),
+      };
+
+      const pushed = await runPushImpl(
+        repoDir,
+        { remote: options.remote, branch: options.branch ?? null, force: options.force },
+        deps,
+      );
+
+      if (!pushed) {
+        process.exitCode = 1;
+      }
     });
 
   return program;

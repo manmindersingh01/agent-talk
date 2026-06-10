@@ -4,7 +4,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { randomUUID } from 'node:crypto';
 import { execa } from 'execa';
-import { makeProgram, type RunFn, type AskFn, type StartWatchFn, type LaunchChatFn, type ReadStdinFn, type RunAuditFn, type RunReviewFn } from '../src/cli.js';
+import { makeProgram, type RunFn, type AskFn, type StartWatchFn, type LaunchChatFn, type ReadStdinFn, type RunAuditFn, type RunReviewFn, type RunPushFn } from '../src/cli.js';
 import type { RunOptions, RunOutcome } from '../src/conductor.js';
 import { configPath, loadConfig } from '../src/config.js';
 import { blessedPath, blessedDirPath } from '../src/blessed.js';
@@ -978,6 +978,76 @@ describe('cli', () => {
       await program.parseAsync(['node', 'tribunal', 'review', '--repo', '/my/repo', '--since', 'abc123']);
       expect(calls[0]!.sinceRef).toBe('abc123');
       expect(calls[0]!.repoDir).toBe('/my/repo');
+    });
+  });
+
+  // ─── push command ─────────────────────────────────────────────────────────
+  describe('push command', () => {
+    afterEach(() => {
+      // Always reset exitCode after push tests — the gate sets it to 1 on refusal
+      process.exitCode = 0;
+    });
+
+    it('routes `push --repo X` to the injected runPushImpl with (X, {remote:"origin", branch:null, force:false})', async () => {
+      const calls: Array<{ repoDir: string; opts: { remote: string; branch: string | null; force: boolean } }> = [];
+      const fakePush: RunPushFn = async (repoDir, opts, _deps) => {
+        calls.push({ repoDir, opts });
+        return true;
+      };
+      const program = makeProgram(undefined, undefined, undefined, undefined, undefined, undefined, undefined, fakePush);
+      await program.parseAsync(['node', 'tribunal', 'push', '--repo', '/some/repo']);
+      expect(calls).toHaveLength(1);
+      expect(calls[0]!.repoDir).toBe('/some/repo');
+      expect(calls[0]!.opts.remote).toBe('origin');
+      expect(calls[0]!.opts.branch).toBeNull();
+      expect(calls[0]!.opts.force).toBe(false);
+    });
+
+    it('routes `push --remote upstream --branch feat/x --force` with parsed opts', async () => {
+      const calls: Array<{ opts: { remote: string; branch: string | null; force: boolean } }> = [];
+      const fakePush: RunPushFn = async (_repoDir, opts, _deps) => {
+        calls.push({ opts });
+        return true;
+      };
+      const program = makeProgram(undefined, undefined, undefined, undefined, undefined, undefined, undefined, fakePush);
+      await program.parseAsync([
+        'node', 'tribunal', 'push',
+        '--repo', '/repo',
+        '--remote', 'upstream',
+        '--branch', 'feat/x',
+        '--force',
+      ]);
+      expect(calls[0]!.opts.remote).toBe('upstream');
+      expect(calls[0]!.opts.branch).toBe('feat/x');
+      expect(calls[0]!.opts.force).toBe(true);
+    });
+
+    it('returns-false sets process.exitCode to 1', async () => {
+      const fakePush: RunPushFn = async () => false;
+      const program = makeProgram(undefined, undefined, undefined, undefined, undefined, undefined, undefined, fakePush);
+      await program.parseAsync(['node', 'tribunal', 'push', '--repo', '/repo']);
+      expect(process.exitCode).toBe(1);
+      // Reset so the afterEach is explicit but harmless
+      process.exitCode = 0;
+    });
+
+    it('returns-true does NOT set process.exitCode to 1', async () => {
+      process.exitCode = 0;
+      const fakePush: RunPushFn = async () => true;
+      const program = makeProgram(undefined, undefined, undefined, undefined, undefined, undefined, undefined, fakePush);
+      await program.parseAsync(['node', 'tribunal', 'push', '--repo', '/repo']);
+      expect(process.exitCode).not.toBe(1);
+    });
+
+    it('defaults --remote to "origin" when not specified', async () => {
+      const calls: Array<{ opts: { remote: string } }> = [];
+      const fakePush: RunPushFn = async (_repoDir, opts, _deps) => {
+        calls.push({ opts });
+        return true;
+      };
+      const program = makeProgram(undefined, undefined, undefined, undefined, undefined, undefined, undefined, fakePush);
+      await program.parseAsync(['node', 'tribunal', 'push', '--repo', '/repo']);
+      expect(calls[0]!.opts.remote).toBe('origin');
     });
   });
 });
