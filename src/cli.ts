@@ -1,5 +1,7 @@
 import { Command, Option } from 'commander';
 import { createInterface } from 'node:readline/promises';
+import { promises as fs } from 'node:fs';
+import path from 'node:path';
 import { run as defaultRun } from './conductor.js';
 import type { RunOptions, RunOutcome } from './conductor.js';
 import { ClaudeAdapter, DEFAULT_AGENT_TIMEOUT_MS } from './adapters/claude.js';
@@ -27,6 +29,7 @@ import { launchChat, makeRealChatDeps, shq } from './chat.js';
 import type { ChatDeps } from './chat.js';
 import { appendIntent, loadIntentSince } from './intent.js';
 import { APPROVAL_TIMEOUT_MS } from './watch.js';
+import { saveBlessed } from './blessed.js';
 
 export type RunFn = (opts: RunOptions) => Promise<RunOutcome>;
 export type StartWatchFn = typeof startWatch;
@@ -335,6 +338,42 @@ export function makeProgram(
       } catch {
         // swallow all errors silently — hooks must never break the user's session
       }
+    });
+
+  program
+    .command('approve')
+    .description('Bless a spec or summary file as standing intent')
+    .argument('<file>', 'path to the file to bless')
+    .option('--repo <dir>', 'target repo directory', process.cwd())
+    .action(async (file: string, options: { repo: string }) => {
+      const repoDir = options.repo;
+      const resolvedPath = path.resolve(repoDir, file);
+
+      // Read the file
+      let content: string;
+      try {
+        content = await fs.readFile(resolvedPath, 'utf8');
+      } catch (cause: unknown) {
+        const error = cause as NodeJS.ErrnoException;
+        if (error.code === 'ENOENT') {
+          throw new Error(`cannot read ${file}`);
+        }
+        throw cause;
+      }
+
+      // Check if content is empty or whitespace-only
+      const trimmedContent = content.trim();
+      if (trimmedContent === '') {
+        throw new Error(`${file} is empty — nothing to bless`);
+      }
+
+      // Save the blessed content
+      await saveBlessed(repoDir, trimmedContent, resolvedPath);
+
+      // Calculate line count (count newlines + 1 if content exists)
+      const lineCount = trimmedContent.split('\n').length;
+
+      console.log(`blessed ${file} as standing intent (${lineCount} lines)`);
     });
 
   return program;

@@ -362,4 +362,146 @@ describe('cli', () => {
       expect(logs.join('')).not.toContain('capture-intent');
     });
   });
+
+  describe('approve command', () => {
+    let tmpDir: string;
+
+    afterEach(async () => {
+      if (tmpDir) await fs.rm(tmpDir, { recursive: true, force: true });
+    });
+
+    it('happy path: approve reads file and writes blessed.md with correct output', async () => {
+      tmpDir = await makeTmpDir();
+      // Create a source file to bless
+      const sourceFile = path.join(tmpDir, 'spec.md');
+      const content = 'goal: add rate limiting\n\nacceptance criteria:\n- should limit requests\n- should return 429';
+      await fs.writeFile(sourceFile, content, 'utf8');
+
+      const logs: string[] = [];
+      const spy = vi.spyOn(console, 'log').mockImplementation((msg: string) => { logs.push(msg); });
+
+      try {
+        const program = makeProgram();
+        await program.parseAsync(['node', 'tribunal', 'approve', 'spec.md', '--repo', tmpDir]);
+      } finally {
+        spy.mockRestore();
+      }
+
+      // Check that blessed.md was written
+      const blessedMd = path.join(tmpDir, '.tribunal', 'blessed.md');
+      const blessed = await fs.readFile(blessedMd, 'utf8');
+      expect(blessed).toMatch(/<!-- blessed from/);
+      expect(blessed).toContain('add rate limiting');
+
+      // Check the console output
+      const output = logs.join('\n');
+      expect(output).toMatch(/blessed spec\.md as standing intent \(\d+ lines\)/);
+    });
+
+    it('approve with missing file rejects with "cannot read <file>"', async () => {
+      tmpDir = await makeTmpDir();
+
+      const program = makeProgram();
+      await expect(
+        program.parseAsync(['node', 'tribunal', 'approve', 'nonexistent.md', '--repo', tmpDir]),
+      ).rejects.toThrow(/cannot read nonexistent\.md/i);
+    });
+
+    it('approve with empty file rejects with "<file> is empty"', async () => {
+      tmpDir = await makeTmpDir();
+      const emptyFile = path.join(tmpDir, 'empty.md');
+      await fs.writeFile(emptyFile, '', 'utf8');
+
+      const program = makeProgram();
+      await expect(
+        program.parseAsync(['node', 'tribunal', 'approve', 'empty.md', '--repo', tmpDir]),
+      ).rejects.toThrow(/empty\.md is empty/i);
+    });
+
+    it('approve with whitespace-only file rejects with "<file> is empty"', async () => {
+      tmpDir = await makeTmpDir();
+      const whitespaceFile = path.join(tmpDir, 'whitespace.md');
+      await fs.writeFile(whitespaceFile, '   \n\n  ', 'utf8');
+
+      const program = makeProgram();
+      await expect(
+        program.parseAsync(['node', 'tribunal', 'approve', 'whitespace.md', '--repo', tmpDir]),
+      ).rejects.toThrow(/whitespace\.md is empty/i);
+    });
+
+    it('approve defaults --repo to cwd', async () => {
+      tmpDir = await makeTmpDir();
+      const sourceFile = path.join(tmpDir, 'spec.md');
+      await fs.writeFile(sourceFile, 'content', 'utf8');
+
+      const logs: string[] = [];
+      const spy = vi.spyOn(console, 'log').mockImplementation((msg: string) => { logs.push(msg); });
+
+      try {
+        // Don't provide --repo, should default to cwd
+        // We'll change to tmpDir and approve a relative path
+        const originalCwd = process.cwd();
+        try {
+          process.chdir(tmpDir);
+          const program = makeProgram();
+          await program.parseAsync(['node', 'tribunal', 'approve', 'spec.md']);
+        } finally {
+          process.chdir(originalCwd);
+        }
+      } finally {
+        spy.mockRestore();
+      }
+
+      const blessedMd = path.join(tmpDir, '.tribunal', 'blessed.md');
+      const blessed = await fs.readFile(blessedMd, 'utf8');
+      expect(blessed).toContain('content');
+    });
+
+    it('re-approve replaces previous blessed content', async () => {
+      tmpDir = await makeTmpDir();
+
+      const spec1 = path.join(tmpDir, 'spec.md');
+      await fs.writeFile(spec1, 'first version', 'utf8');
+
+      const logs: string[] = [];
+      const spy = vi.spyOn(console, 'log').mockImplementation(() => {});
+
+      try {
+        const program = makeProgram();
+        await program.parseAsync(['node', 'tribunal', 'approve', 'spec.md', '--repo', tmpDir]);
+
+        // Update the file
+        await fs.writeFile(spec1, 'second version\nwith more lines', 'utf8');
+
+        // Approve again
+        await program.parseAsync(['node', 'tribunal', 'approve', 'spec.md', '--repo', tmpDir]);
+      } finally {
+        spy.mockRestore();
+      }
+
+      const blessed = await fs.readFile(path.join(tmpDir, '.tribunal', 'blessed.md'), 'utf8');
+      expect(blessed).toContain('second version');
+      expect(blessed).not.toContain('first version');
+    });
+
+    it('prints line count in the blessed message', async () => {
+      tmpDir = await makeTmpDir();
+      const sourceFile = path.join(tmpDir, 'spec.md');
+      const content = 'line 1\nline 2\nline 3';
+      await fs.writeFile(sourceFile, content, 'utf8');
+
+      const logs: string[] = [];
+      const spy = vi.spyOn(console, 'log').mockImplementation((msg: string) => { logs.push(msg); });
+
+      try {
+        const program = makeProgram();
+        await program.parseAsync(['node', 'tribunal', 'approve', 'spec.md', '--repo', tmpDir]);
+      } finally {
+        spy.mockRestore();
+      }
+
+      const output = logs.join('\n');
+      expect(output).toMatch(/blessed spec\.md as standing intent \(3 lines\)/);
+    });
+  });
 });
