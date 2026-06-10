@@ -3,7 +3,10 @@ import { tribunalPaths } from '../protocol.js';
 import type { AgentAdapter, Instruction } from '../types.js';
 
 /** Injectable so argv construction is unit-testable without spawning a real CLI. */
-export type Spawn = (file: string, args: string[], opts: { cwd: string; onOutput?: (line: string) => void }) => Promise<unknown>;
+export type Spawn = (file: string, args: string[], opts: { cwd: string; onOutput?: (line: string) => void; timeoutMs?: number }) => Promise<unknown>;
+
+/** Default hard timeout for agent spawns: 10 minutes. Passed to execa as timeout. */
+export const DEFAULT_AGENT_TIMEOUT_MS = 600_000;
 
 /** Buffers stream chunks and emits only complete lines; the trailing remainder flushes on end(). */
 export function makeLineBuffer(onLine: (line: string) => void): { push(chunk: Buffer | string): void; end(): void } {
@@ -39,7 +42,12 @@ export function makeLineBuffer(onLine: (line: string) => void): { push(chunk: Bu
 // that would drown the display. Lines are buffered so chunk-boundary splits
 // never print half-JSON fragments.
 const realSpawn: Spawn = (file, args, opts) => {
-  const child = execa(file, args, { cwd: opts.cwd, stdin: 'ignore', buffer: !opts.onOutput });
+  const child = execa(file, args, {
+    cwd: opts.cwd,
+    stdin: 'ignore',
+    buffer: !opts.onOutput,
+    timeout: opts.timeoutMs,
+  });
   if (opts.onOutput) {
     const buf = makeLineBuffer(opts.onOutput);
     child.stdout?.on('data', (c: Buffer) => buf.push(c));
@@ -63,10 +71,14 @@ function verifyPrompt(worktreeDir: string): string {
 
 export class ClaudeAdapter implements AgentAdapter {
   readonly name = 'claude-code';
+  private readonly timeoutMs: number;
   constructor(
     private readonly spawn: Spawn = realSpawn,
     private readonly onOutput?: (line: string) => void,
-  ) {}
+    timeoutMs: number = DEFAULT_AGENT_TIMEOUT_MS,
+  ) {
+    this.timeoutMs = timeoutMs;
+  }
 
   private headlessFlags(): string[] {
     // Spec §11 flag triple: auto-approve edits + tool allow-list, non-interactive via -p.
@@ -79,10 +91,10 @@ export class ClaudeAdapter implements AgentAdapter {
 
   async build(instruction: Instruction, worktreeDir: string): Promise<void> {
     const prompt = `Implement the following task by editing files in this repository:\n\n${instruction.text}`;
-    await this.spawn('claude', ['-p', prompt, ...this.headlessFlags()], { cwd: worktreeDir, onOutput: this.onOutput });
+    await this.spawn('claude', ['-p', prompt, ...this.headlessFlags()], { cwd: worktreeDir, onOutput: this.onOutput, timeoutMs: this.timeoutMs });
   }
 
   async verify(worktreeDir: string): Promise<void> {
-    await this.spawn('claude', ['-p', verifyPrompt(worktreeDir), ...this.headlessFlags()], { cwd: worktreeDir, onOutput: this.onOutput });
+    await this.spawn('claude', ['-p', verifyPrompt(worktreeDir), ...this.headlessFlags()], { cwd: worktreeDir, onOutput: this.onOutput, timeoutMs: this.timeoutMs });
   }
 }

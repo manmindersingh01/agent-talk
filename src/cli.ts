@@ -2,7 +2,7 @@ import { Command, Option } from 'commander';
 import { createInterface } from 'node:readline/promises';
 import { run as defaultRun } from './conductor.js';
 import type { RunOptions, RunOutcome } from './conductor.js';
-import { ClaudeAdapter } from './adapters/claude.js';
+import { ClaudeAdapter, DEFAULT_AGENT_TIMEOUT_MS } from './adapters/claude.js';
 import { CodexAdapter } from './adapters/codex.js';
 import { makeConsoleUi } from './ui.js';
 import type { AgentAdapter } from './types.js';
@@ -12,9 +12,17 @@ import {
   configPath,
   saveConfig,
   ensureTribunalIgnored,
+  loadConfig,
 } from './config.js';
+import { loadState, saveState, currentHead } from './state.js';
+import { watchCommits } from './watcher.js';
+import { verifyDelta } from './conductor.js';
+import { appendHistoryLine } from './history.js';
+import { startWatch } from './watch.js';
+import type { WatchDeps } from './watch.js';
 
 export type RunFn = (opts: RunOptions) => Promise<RunOutcome>;
+export type StartWatchFn = typeof startWatch;
 
 /**
  * Injectable asker for interactive prompts — tests inject a fake; default uses stdin/stdout.
@@ -66,7 +74,11 @@ async function promptAgent(
   throw new Error('unreachable');
 }
 
-export function makeProgram(runImpl: RunFn = defaultRun, ask: AskFn = makeDefaultAsk()): Command {
+export function makeProgram(
+  runImpl: RunFn = defaultRun,
+  ask: AskFn = makeDefaultAsk(),
+  startWatchImpl: StartWatchFn = startWatch,
+): Command {
   const program = new Command();
   program
     .name('tribunal')
@@ -137,6 +149,44 @@ export function makeProgram(runImpl: RunFn = defaultRun, ask: AskFn = makeDefaul
       }
 
       console.log(`config saved to ${configPath(repoDir)}`);
+    });
+
+  program
+    .command('watch')
+    .description('Watch for new commits and verify each delta with the configured observer')
+    .option('--repo <dir>', 'target repo directory', process.cwd())
+    .action(async (options: { repo: string }) => {
+      const repoDir = options.repo;
+      const ui = makeConsoleUi();
+
+      const deps: WatchDeps = {
+        loadConfig,
+        loadState,
+        saveState,
+        currentHead,
+        watchCommits,
+        verifyDelta,
+        makeAdversary: (name, onOutput) => {
+          const factory = AGENTS[name];
+          if (!factory) throw new Error(`unknown agent: ${name}`);
+          return factory(onOutput);
+        },
+        ui,
+        out: (s: string) => console.log(s),
+        appendHistory: appendHistoryLine,
+      };
+
+      const watcher = await startWatchImpl(repoDir, deps);
+
+      // Clean exit on Ctrl-C
+      process.once('SIGINT', () => {
+        watcher.stop();
+        process.exit(0);
+      });
+
+      // Keep the process alive; the poll timer is unref'd so this is the only
+      // thing holding the event loop open.
+      await new Promise<never>(() => { /* never resolves */ });
     });
 
   return program;

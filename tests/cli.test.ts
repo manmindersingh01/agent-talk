@@ -3,7 +3,7 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { randomUUID } from 'node:crypto';
-import { makeProgram, type RunFn, type AskFn } from '../src/cli.js';
+import { makeProgram, type RunFn, type AskFn, type StartWatchFn } from '../src/cli.js';
 import type { RunOptions, RunOutcome } from '../src/conductor.js';
 import { configPath, loadConfig } from '../src/config.js';
 
@@ -184,6 +184,25 @@ describe('cli', () => {
       await expect(
         program.parseAsync(['node', 'tribunal', 'init', '--repo', tmpDir]),
       ).rejects.toThrow(/invalid|choice/i);
+    });
+  });
+
+  describe('watch command', () => {
+    let tmpDir: string;
+    afterEach(async () => {
+      if (tmpDir) await fs.rm(tmpDir, { recursive: true, force: true });
+    });
+
+    it('throws / rejects with a helpful message when no config exists', async () => {
+      tmpDir = await makeTmpDir();
+      // Inject a startWatch that just throws like the real one would
+      const fakeStartWatch: StartWatchFn = async (_repoDir, _deps) => {
+        throw new Error('no .tribunal/config.json — run `tribunal init` first');
+      };
+      const program = makeProgram(undefined, undefined, fakeStartWatch);
+      await expect(
+        program.parseAsync(['node', 'tribunal', 'watch', '--repo', tmpDir]),
+      ).rejects.toThrow(/tribunal init/i);
     });
   });
 });

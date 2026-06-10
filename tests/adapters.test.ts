@@ -1,15 +1,15 @@
 import { describe, it, expect } from 'vitest';
-import { ClaudeAdapter } from '../src/adapters/claude.js';
+import { ClaudeAdapter, DEFAULT_AGENT_TIMEOUT_MS } from '../src/adapters/claude.js';
 import { CodexAdapter } from '../src/adapters/codex.js';
 import type { Spawn } from '../src/adapters/claude.js';
 import { tribunalPaths } from '../src/protocol.js';
 
-interface SpawnCall { file: string; args: string[]; cwd: string; onOutput?: (line: string) => void; }
+interface SpawnCall { file: string; args: string[]; cwd: string; onOutput?: (line: string) => void; timeoutMs?: number; }
 
 function recorder() {
   const calls: SpawnCall[] = [];
-  const spawn: Spawn = async (file: string, args: string[], opts: { cwd: string; onOutput?: (line: string) => void }) => {
-    calls.push({ file, args, cwd: opts.cwd, onOutput: opts.onOutput });
+  const spawn: Spawn = async (file: string, args: string[], opts: { cwd: string; onOutput?: (line: string) => void; timeoutMs?: number }) => {
+    calls.push({ file, args, cwd: opts.cwd, onOutput: opts.onOutput, timeoutMs: opts.timeoutMs });
   };
   return { calls, spawn };
 }
@@ -60,6 +60,27 @@ describe('ClaudeAdapter', () => {
     await a.verify('/wt');
     expect(calls[0].onOutput).toBe(onOutput);
   });
+
+  it('passes DEFAULT_AGENT_TIMEOUT_MS (600000) by default', async () => {
+    const { calls, spawn } = recorder();
+    const a = new ClaudeAdapter(spawn);
+    await a.build({ text: 'do thing' }, '/wt');
+    expect(calls[0].timeoutMs).toBe(600_000);
+  });
+
+  it('passes a custom timeoutMs when specified', async () => {
+    const { calls, spawn } = recorder();
+    const a = new ClaudeAdapter(spawn, undefined, 5_000);
+    await a.build({ text: 'do thing' }, '/wt');
+    expect(calls[0].timeoutMs).toBe(5_000);
+  });
+
+  it('passes timeoutMs through to verify() spawn opts', async () => {
+    const { calls, spawn } = recorder();
+    const a = new ClaudeAdapter(spawn, undefined, 12_000);
+    await a.verify('/wt');
+    expect(calls[0].timeoutMs).toBe(12_000);
+  });
 });
 
 describe('CodexAdapter', () => {
@@ -92,5 +113,26 @@ describe('CodexAdapter', () => {
     const a = new CodexAdapter(spawn, onOutput);
     await a.verify('/wt');
     expect(calls[0].onOutput).toBe(onOutput);
+  });
+
+  it('passes DEFAULT_AGENT_TIMEOUT_MS (600000) by default', async () => {
+    const { calls, spawn } = recorder();
+    const a = new CodexAdapter(spawn);
+    await a.build({ text: 'do thing' }, '/wt');
+    expect(calls[0].timeoutMs).toBe(600_000);
+  });
+
+  it('passes a custom timeoutMs when specified', async () => {
+    const { calls, spawn } = recorder();
+    const a = new CodexAdapter(spawn, undefined, 7_000);
+    await a.build({ text: 'do thing' }, '/wt');
+    expect(calls[0].timeoutMs).toBe(7_000);
+  });
+
+  it('passes timeoutMs through to verify() spawn opts', async () => {
+    const { calls, spawn } = recorder();
+    const a = new CodexAdapter(spawn, undefined, 15_000);
+    await a.verify('/wt');
+    expect(calls[0].timeoutMs).toBe(15_000);
   });
 });
