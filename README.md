@@ -30,6 +30,27 @@ Expected: the primary (Claude Code) writes code in an isolated worktree, the adv
 reads the contract + diff and writes a verdict, and you see `✅ VERIFIED — ready to review`
 or `⚠️  OBJECTION [...]`.
 
+### What you'll see
+
+Progress lines stream live as the run proceeds. Example transcript:
+
+```
+[0s] ▸ build worktree ready
+[0s] ▸ claude-code implementing…
+  [claude] session started
+  [claude] I will now implement the requested feature by creating the file.
+  [claude] tool: Edit hello.js
+  [claude] done (14s, $0.0031)
+[15s] ▸ diff captured (1 file, +8 -0)
+[15s] ▸ verify worktree ready
+[15s] ▸ codex verifying (blind to the chat, sees only contract + diff)…
+  [codex] I have reviewed the diff against the contract acceptance criteria.
+  [codex] done (512 output tokens)
+[22s] ▸ verdict: PASS
+[22s] ▸ worktrees cleaned
+✅ VERIFIED — ready to review
+```
+
 Swap the roles per run with `--primary` / `--adversary` (choices: `claude`, `codex`):
 
 ```bash

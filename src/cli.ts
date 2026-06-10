@@ -3,14 +3,19 @@ import { run as defaultRun } from './conductor.js';
 import type { RunOptions, RunOutcome } from './conductor.js';
 import { ClaudeAdapter } from './adapters/claude.js';
 import { CodexAdapter } from './adapters/codex.js';
+import { makeConsoleUi } from './ui.js';
 import type { AgentAdapter } from './types.js';
 
 export type RunFn = (opts: RunOptions) => Promise<RunOutcome>;
 
-/** The selectable agents. Keys are the CLI-facing names. */
-const AGENTS: Record<string, () => AgentAdapter> = {
-  claude: () => new ClaudeAdapter(),
-  codex: () => new CodexAdapter(),
+/**
+ * Agent factories. Each key maps to a factory that accepts an onOutput sink and
+ * returns a fully-constructed adapter. The display name ('claude'/'codex') is
+ * captured in the closure so the CLI can wire UI line-streaming per agent.
+ */
+const AGENTS: Record<string, (onOutput: (line: string) => void) => AgentAdapter> = {
+  claude: (onOutput) => new ClaudeAdapter(undefined, onOutput),
+  codex: (onOutput) => new CodexAdapter(undefined, onOutput),
 };
 
 export function makeProgram(runImpl: RunFn = defaultRun): Command {
@@ -33,11 +38,14 @@ export function makeProgram(runImpl: RunFn = defaultRun): Command {
         // model-family diversity guard (resolved provider/model lineage) is a later sub-plan.
         console.warn('⚠️  primary and adversary are the same vendor — independence is zero; this gate is weak');
       }
+
+      const ui = makeConsoleUi();
       const outcome = await runImpl({
         repoDir: options.repo,
         instruction: { text: instruction },
-        primary: AGENTS[options.primary](),
-        adversary: AGENTS[options.adversary](),
+        primary: AGENTS[options.primary]((line) => ui.agentLine(options.primary, line)),
+        adversary: AGENTS[options.adversary]((line) => ui.agentLine(options.adversary, line)),
+        onEvent: (e) => ui.phase(e),
       });
       if (outcome.verdict.status === 'PASS') {
         console.log('✅ VERIFIED — ready to review');

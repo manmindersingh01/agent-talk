@@ -4,7 +4,23 @@ import type { AgentAdapter, Instruction } from '../types.js';
 import type { Spawn } from './claude.js';
 
 // stdin must be closed — see the note on realSpawn in claude.ts (codex hangs on open stdin).
-const realSpawn: Spawn = (file, args, opts) => execa(file, args, { cwd: opts.cwd, stdin: 'ignore' });
+//
+// NOTE: chunk-boundary line splitting is imperfect (a single line may arrive split
+// across two data events) — acceptable for display-only output, never used for control flow.
+const realSpawn: Spawn = (file, args, opts) => {
+  const child = execa(file, args, { cwd: opts.cwd, stdin: 'ignore', buffer: !opts.onOutput });
+  if (opts.onOutput) {
+    const feed = (chunk: Buffer | string) => {
+      for (const line of chunk.toString().split('\n')) {
+        const l = line.trim();
+        if (l) opts.onOutput!(l);
+      }
+    };
+    child.stdout?.on('data', feed);
+    child.stderr?.on('data', feed);
+  }
+  return child;
+};
 
 function verifyPrompt(worktreeDir: string): string {
   const p = tribunalPaths(worktreeDir);
@@ -21,7 +37,10 @@ function verifyPrompt(worktreeDir: string): string {
 
 export class CodexAdapter implements AgentAdapter {
   readonly name = 'codex';
-  constructor(private readonly spawn: Spawn = realSpawn) {}
+  constructor(
+    private readonly spawn: Spawn = realSpawn,
+    private readonly onOutput?: (line: string) => void,
+  ) {}
 
   private flags(): string[] {
     // Spec §11: sandbox + non-interactive + skip-git-repo-check for worktrees.
@@ -32,10 +51,10 @@ export class CodexAdapter implements AgentAdapter {
 
   async build(instruction: Instruction, worktreeDir: string): Promise<void> {
     const prompt = `Implement the following task by editing files in this repository:\n\n${instruction.text}`;
-    await this.spawn('codex', ['exec', prompt, ...this.flags()], { cwd: worktreeDir });
+    await this.spawn('codex', ['exec', prompt, ...this.flags()], { cwd: worktreeDir, onOutput: this.onOutput });
   }
 
   async verify(worktreeDir: string): Promise<void> {
-    await this.spawn('codex', ['exec', verifyPrompt(worktreeDir), ...this.flags()], { cwd: worktreeDir });
+    await this.spawn('codex', ['exec', verifyPrompt(worktreeDir), ...this.flags()], { cwd: worktreeDir, onOutput: this.onOutput });
   }
 }
