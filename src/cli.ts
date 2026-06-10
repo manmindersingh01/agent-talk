@@ -19,7 +19,7 @@ import {
   loadConfig,
 } from './config.js';
 import { ensureAgentInstructions, ensurePromptHook } from './onboard.js';
-import { trackedFiles, changedFiles, fileAtRef, resolveRef } from './worktree.js';
+import { trackedFiles, changedFiles, fileAtRef, resolveRef, showCommitSummary, createBranch } from './worktree.js';
 import { matchSpecFiles, DEFAULT_SPEC_PATTERNS } from './specmatch.js';
 import { saveBlessedFile, loadStandingIntent, saveBlessed } from './blessed.js';
 import { loadState, saveState, currentHead } from './state.js';
@@ -35,13 +35,16 @@ import type { ChatDeps } from './chat.js';
 import { appendIntent, loadIntentSince } from './intent.js';
 import { APPROVAL_TIMEOUT_MS } from './watch.js';
 import { makeDistiller } from './distill.js';
-import { commitsWithCases, loadCases } from './cases.js';
+import { commitsWithCases, loadCases, appendArbitration } from './cases.js';
 import { countCommits } from './worktree.js';
+import { runReview } from './review.js';
+import type { ReviewDeps } from './review.js';
 
 export type RunFn = (opts: RunOptions) => Promise<RunOutcome>;
 export type StartWatchFn = typeof startWatch;
 export type LaunchChatFn = (repoDir: string, tribunalBin: string, deps: ChatDeps) => Promise<void>;
 export type RunAuditFn = typeof runAudit;
+export type RunReviewFn = typeof runReview;
 
 /**
  * Injectable stdin reader for the capture-intent hook command.
@@ -166,6 +169,7 @@ export function makeProgram(
   launchChatImpl: LaunchChatFn = launchChat,
   readStdin: ReadStdinFn = makeDefaultReadStdin(),
   runAuditImpl: RunAuditFn = runAudit,
+  runReviewImpl: RunReviewFn = runReview,
 ): Command {
   const program = new Command();
   program
@@ -520,6 +524,49 @@ export function makeProgram(
       };
 
       await runAuditImpl(repoDir, commitish, deps);
+    });
+
+  // ── review ─────────────────────────────────────────────────────────────
+
+  program
+    .command('review')
+    .description('Interactive catch-up session: review commits, re-audit, arbitrate objections, or branch')
+    .option('--repo <dir>', 'target repo directory', process.cwd())
+    .option('--since <ref>', 'show commits since this ref (git revision); default: since verified baseline')
+    .action(async (options: { repo: string; since?: string }) => {
+      const repoDir = options.repo;
+      const sinceRef = options.since ?? null;
+      const ui = makeConsoleUi();
+
+      // Build an audit closure pre-wired with real deps so the 'a' action
+      // in the review session can re-audit any commit.
+      const auditDeps: AuditDeps = {
+        loadConfig,
+        loadCases,
+        verifyDelta,
+        makeAdversary: (name, onOutput) => {
+          const factory = AGENTS[name];
+          if (!factory) throw new Error(`unknown agent: ${name}`);
+          return factory(onOutput);
+        },
+        ui,
+        out: (s: string) => console.log(s),
+        appendHistory: appendHistoryLine,
+        resolveRef,
+      };
+
+      const deps: ReviewDeps = {
+        loadState,
+        commitsWithCases,
+        appendArbitration,
+        runAudit: (dir: string, sha: string) => runAuditImpl(dir, sha, auditDeps),
+        showCommit: showCommitSummary,
+        createBranch,
+        ask,
+        out: (s: string) => console.log(s),
+      };
+
+      await runReviewImpl(repoDir, sinceRef, deps);
     });
 
   return program;

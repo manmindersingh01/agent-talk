@@ -3,7 +3,7 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { execa } from 'execa';
 import { makeTempRepo, cleanup } from './helpers/tempRepo.js';
-import { createWorktree, captureDiff, removeWorktree, captureRangeDiff, commitSubjects, changedFiles, fileAtRef, trackedFiles, commitLog, countCommits, resolveRef, type Worktree } from '../src/worktree.js';
+import { createWorktree, captureDiff, removeWorktree, captureRangeDiff, commitSubjects, changedFiles, fileAtRef, trackedFiles, commitLog, countCommits, resolveRef, showCommitSummary, createBranch, type Worktree } from '../src/worktree.js';
 
 const repos: string[] = [];
 const worktrees: Array<{ repo: string; wt: Worktree }> = [];
@@ -319,5 +319,50 @@ describe('resolveRef', () => {
   it('throws "unknown commit: <ref>" for an invalid ref string', async () => {
     const repo = await makeTempRepo(); repos.push(repo);
     await expect(resolveRef(repo, 'not-a-real-ref')).rejects.toThrow(/unknown commit/);
+  });
+});
+
+describe('showCommitSummary', () => {
+  it('contains the filename and subject for a simple commit', async () => {
+    const repo = await makeTempRepo(); repos.push(repo);
+    await fs.writeFile(path.join(repo, 'hello.txt'), 'content\n', 'utf8');
+    await execa('git', ['-C', repo, 'add', '-A']);
+    await execa('git', ['-C', repo, 'commit', '-q', '-m', 'add hello file']);
+    const sha = await execa('git', ['-C', repo, 'rev-parse', 'HEAD']).then(({ stdout }) => stdout.trim());
+
+    const summary = await showCommitSummary(repo, sha);
+
+    expect(summary).toContain('hello.txt');
+    expect(summary).toContain('add hello file');
+  });
+
+  it('returns a non-empty string for any valid commit sha', async () => {
+    const repo = await makeTempRepo(); repos.push(repo);
+    // makeTempRepo creates an initial commit
+    const sha = await execa('git', ['-C', repo, 'rev-parse', 'HEAD']).then(({ stdout }) => stdout.trim());
+
+    const summary = await showCommitSummary(repo, sha);
+
+    expect(typeof summary).toBe('string');
+    expect(summary.length).toBeGreaterThan(0);
+  });
+});
+
+describe('createBranch', () => {
+  it('creates a branch pointing at the given sha, verifiable via git rev-parse', async () => {
+    const repo = await makeTempRepo(); repos.push(repo);
+    const sha = await execa('git', ['-C', repo, 'rev-parse', 'HEAD']).then(({ stdout }) => stdout.trim());
+
+    await createBranch(repo, 'my-test-branch', sha);
+
+    const { stdout } = await execa('git', ['-C', repo, 'rev-parse', 'my-test-branch']);
+    expect(stdout.trim()).toBe(sha);
+  });
+
+  it('rejects with git error when sha is unknown', async () => {
+    const repo = await makeTempRepo(); repos.push(repo);
+    const badSha = 'deadbeefdeadbeefdeadbeefdeadbeefdeadbeef';
+
+    await expect(createBranch(repo, 'bad-branch', badSha)).rejects.toThrow();
   });
 });

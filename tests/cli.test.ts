@@ -4,7 +4,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { randomUUID } from 'node:crypto';
 import { execa } from 'execa';
-import { makeProgram, type RunFn, type AskFn, type StartWatchFn, type LaunchChatFn, type ReadStdinFn, type RunAuditFn } from '../src/cli.js';
+import { makeProgram, type RunFn, type AskFn, type StartWatchFn, type LaunchChatFn, type ReadStdinFn, type RunAuditFn, type RunReviewFn } from '../src/cli.js';
 import type { RunOptions, RunOutcome } from '../src/conductor.js';
 import { configPath, loadConfig } from '../src/config.js';
 import { blessedPath, blessedDirPath } from '../src/blessed.js';
@@ -952,6 +952,32 @@ describe('cli', () => {
       const program = makeProgram(undefined, undefined, undefined, undefined, undefined, fakeRunAudit);
       await program.parseAsync(['node', 'tribunal', 'audit', 'abc123..def456', '--repo', '/repo']);
       expect(calls[0]!.commitish).toBe('abc123..def456');
+    });
+  });
+
+  // ─── review command ───────────────────────────────────────────────────────
+  describe('review command', () => {
+    it('routes `review --repo X` to the injected runReviewImpl with (X, null)', async () => {
+      const calls: Array<{ repoDir: string; sinceRef: string | null }> = [];
+      const fakeRunReview: RunReviewFn = async (repoDir, sinceRef, _deps) => {
+        calls.push({ repoDir, sinceRef });
+      };
+      const program = makeProgram(undefined, undefined, undefined, undefined, undefined, undefined, fakeRunReview);
+      await program.parseAsync(['node', 'tribunal', 'review', '--repo', '/some/repo']);
+      expect(calls).toHaveLength(1);
+      expect(calls[0]!.repoDir).toBe('/some/repo');
+      expect(calls[0]!.sinceRef).toBeNull();
+    });
+
+    it('routes `review --since abc123 --repo X` with sinceRef="abc123"', async () => {
+      const calls: Array<{ repoDir: string; sinceRef: string | null }> = [];
+      const fakeRunReview: RunReviewFn = async (repoDir, sinceRef, _deps) => {
+        calls.push({ repoDir, sinceRef });
+      };
+      const program = makeProgram(undefined, undefined, undefined, undefined, undefined, undefined, fakeRunReview);
+      await program.parseAsync(['node', 'tribunal', 'review', '--repo', '/my/repo', '--since', 'abc123']);
+      expect(calls[0]!.sinceRef).toBe('abc123');
+      expect(calls[0]!.repoDir).toBe('/my/repo');
     });
   });
 });

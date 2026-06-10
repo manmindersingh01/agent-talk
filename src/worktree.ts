@@ -175,3 +175,30 @@ export async function removeWorktree(repoDir: string, wt: Worktree): Promise<voi
     // branch may not exist if creation failed midway — best effort
   }
 }
+
+// ─── showCommitSummary ────────────────────────────────────────────────────
+
+/**
+ * Return `git show --stat --format=medium <sha>` output clipped to the first
+ * 100 lines. When the output is truncated, a note is appended.
+ */
+export async function showCommitSummary(repoDir: string, sha: string): Promise<string> {
+  const { stdout } = await git(repoDir, ['show', '--stat', '--format=medium', sha]);
+  const lines = stdout.split('\n');
+  const LIMIT = 100;
+  if (lines.length <= LIMIT) {
+    return stdout;
+  }
+  return lines.slice(0, LIMIT).join('\n') + '\n[output truncated]';
+}
+
+// ─── createBranch ─────────────────────────────────────────────────────────
+
+/**
+ * Create a new git branch pointing at the given sha.
+ * Uses `git branch <name> <sha>`. Git's own error propagates on failure
+ * (e.g. branch already exists, invalid name, unknown sha).
+ */
+export async function createBranch(repoDir: string, name: string, sha: string): Promise<void> {
+  await git(repoDir, ['branch', name, sha]);
+}
