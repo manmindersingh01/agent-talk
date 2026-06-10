@@ -105,6 +105,12 @@ When a commit is verified, the contract = your prompts since the last verified c
 
 `tribunal init` also writes a marked block into the repo's CLAUDE.md and AGENTS.md teaching the worker to commit each reviewable unit with an intent-describing message — no need to ask manually.
 
+#### The contract is distilled, not raw
+
+Before each gate, a Tier-1 compiler (one cheap headless call to your worker's CLI) distills your prompt window into `{goal, acceptance criteria, assumptions, unresolved questions}` — chatter dropped, later corrections supersede earlier asks, genuine ambiguities surfaced as open questions (shown in approval mode and in the report's `open :` line). If distillation fails, Tribunal falls back to your raw prompts, labeled `raw fallback`.
+
+`tribunal approve spec.md` blesses a spec file as standing project intent: it feeds every future distillation. Worker-written specs only become yardsticks after YOU bless them.
+
 ### Autonomy modes
 
 | Mode | Behavior |
