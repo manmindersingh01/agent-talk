@@ -3,7 +3,7 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { execa } from 'execa';
 import { makeTempRepo, cleanup } from './helpers/tempRepo.js';
-import { createWorktree, captureDiff, removeWorktree, captureRangeDiff, commitSubjects, changedFiles, fileAtRef, trackedFiles, commitLog, countCommits, type Worktree } from '../src/worktree.js';
+import { createWorktree, captureDiff, removeWorktree, captureRangeDiff, commitSubjects, changedFiles, fileAtRef, trackedFiles, commitLog, countCommits, resolveRef, type Worktree } from '../src/worktree.js';
 
 const repos: string[] = [];
 const worktrees: Array<{ repo: string; wt: Worktree }> = [];
@@ -291,5 +291,33 @@ describe('countCommits', () => {
 
     const n = await countCommits(repo, base, head);
     expect(n).toBe(2);
+  });
+});
+
+describe('resolveRef', () => {
+  it('returns the full 40-char SHA for a valid HEAD ref', async () => {
+    const repo = await makeTempRepo(); repos.push(repo);
+    const sha = await resolveRef(repo, 'HEAD');
+    expect(sha).toHaveLength(40);
+    expect(/^[0-9a-f]{40}$/.test(sha)).toBe(true);
+  });
+
+  it('returns the same full SHA when given the short sha', async () => {
+    const repo = await makeTempRepo(); repos.push(repo);
+    const { stdout } = await execa('git', ['-C', repo, 'rev-parse', 'HEAD']);
+    const fullSha = stdout.trim();
+    const shortSha = fullSha.slice(0, 7);
+    const result = await resolveRef(repo, shortSha);
+    expect(result).toBe(fullSha);
+  });
+
+  it('throws "unknown commit: <ref>" for an unknown ref', async () => {
+    const repo = await makeTempRepo(); repos.push(repo);
+    await expect(resolveRef(repo, 'deadbeef1234deadbeef1234deadbeef1234dead')).rejects.toThrow(/unknown commit/);
+  });
+
+  it('throws "unknown commit: <ref>" for an invalid ref string', async () => {
+    const repo = await makeTempRepo(); repos.push(repo);
+    await expect(resolveRef(repo, 'not-a-real-ref')).rejects.toThrow(/unknown commit/);
   });
 });

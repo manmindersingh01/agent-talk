@@ -14,6 +14,7 @@ import type { DistillFn } from './distill.js';
 import type { saveBlessedFile as SaveBlessedFileFn, loadStandingIntent as LoadStandingIntentFn } from './blessed.js';
 import type { changedFiles as ChangedFilesFn, fileAtRef as FileAtRefFn } from './worktree.js';
 import { matchSpecFiles, isSpecFile, looksDocLike } from './specmatch.js';
+import { short, formatReport } from './report.js';
 
 /** Timeout for the approval-mode prompt before proceeding unconfirmed. */
 export const APPROVAL_TIMEOUT_MS = 60_000;
@@ -55,35 +56,6 @@ function joinGoal(prompts: string[]): string {
   return joined.length > 500 ? joined.slice(0, 500) : joined;
 }
 
-function short(sha: string): string {
-  return sha.slice(0, 7);
-}
-
-function formatReport(opts: {
-  verdict: string;
-  goal: string;
-  diffStats: string;
-  evidence: string;
-  elapsedMs: number;
-  intentLine: string;
-  openLine?: string;
-}): string {
-  const secs = (opts.elapsedMs / 1000).toFixed(1);
-  const lines = [
-    '── tribunal report ──────────────────────',
-    `verdict   : ${opts.verdict}`,
-    `goal      : ${opts.goal}`,
-    `diff      : ${opts.diffStats}`,
-    `evidence  : ${opts.evidence}`,
-    `intent    : ${opts.intentLine}`,
-  ];
-  if (opts.openLine) {
-    lines.push(`open      : ${opts.openLine}`);
-  }
-  lines.push(`elapsed   : ${secs}s`);
-  lines.push('─────────────────────────────────────────');
-  return lines.join('\n');
-}
 
 export async function startWatch(repoDir: string, deps: WatchDeps): Promise<Watcher> {
   const {

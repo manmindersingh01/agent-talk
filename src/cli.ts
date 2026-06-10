@@ -19,7 +19,7 @@ import {
   loadConfig,
 } from './config.js';
 import { ensureAgentInstructions, ensurePromptHook } from './onboard.js';
-import { trackedFiles, changedFiles, fileAtRef } from './worktree.js';
+import { trackedFiles, changedFiles, fileAtRef, resolveRef } from './worktree.js';
 import { matchSpecFiles, DEFAULT_SPEC_PATTERNS } from './specmatch.js';
 import { saveBlessedFile, loadStandingIntent, saveBlessed } from './blessed.js';
 import { loadState, saveState, currentHead } from './state.js';
@@ -28,17 +28,20 @@ import { verifyDelta } from './conductor.js';
 import { appendHistoryLine } from './history.js';
 import { startWatch } from './watch.js';
 import type { WatchDeps } from './watch.js';
+import { runAudit } from './audit.js';
+import type { AuditDeps } from './audit.js';
 import { launchChat, makeRealChatDeps, shq } from './chat.js';
 import type { ChatDeps } from './chat.js';
 import { appendIntent, loadIntentSince } from './intent.js';
 import { APPROVAL_TIMEOUT_MS } from './watch.js';
 import { makeDistiller } from './distill.js';
-import { commitsWithCases } from './cases.js';
+import { commitsWithCases, loadCases } from './cases.js';
 import { countCommits } from './worktree.js';
 
 export type RunFn = (opts: RunOptions) => Promise<RunOutcome>;
 export type StartWatchFn = typeof startWatch;
 export type LaunchChatFn = (repoDir: string, tribunalBin: string, deps: ChatDeps) => Promise<void>;
+export type RunAuditFn = typeof runAudit;
 
 /**
  * Injectable stdin reader for the capture-intent hook command.
@@ -162,6 +165,7 @@ export function makeProgram(
   startWatchImpl: StartWatchFn = startWatch,
   launchChatImpl: LaunchChatFn = launchChat,
   readStdin: ReadStdinFn = makeDefaultReadStdin(),
+  runAuditImpl: RunAuditFn = runAudit,
 ): Command {
   const program = new Command();
   program
@@ -487,6 +491,35 @@ export function makeProgram(
         }
         console.log(`verified baseline: ${baseShort} — ${ahead} commit(s) ahead`);
       }
+    });
+
+  // ── audit ──────────────────────────────────────────────────────────────
+
+  program
+    .command('audit')
+    .description('Re-run the observer on any commit or range without touching baseline/cursor/blessed state')
+    .argument('<commitish>', 'commit SHA, short SHA, or range (a..b)')
+    .option('--repo <dir>', 'target repo directory', process.cwd())
+    .action(async (commitish: string, options: { repo: string }) => {
+      const repoDir = options.repo;
+      const ui = makeConsoleUi();
+
+      const deps: AuditDeps = {
+        loadConfig,
+        loadCases,
+        verifyDelta,
+        makeAdversary: (name, onOutput) => {
+          const factory = AGENTS[name];
+          if (!factory) throw new Error(`unknown agent: ${name}`);
+          return factory(onOutput);
+        },
+        ui,
+        out: (s: string) => console.log(s),
+        appendHistory: appendHistoryLine,
+        resolveRef,
+      };
+
+      await runAuditImpl(repoDir, commitish, deps);
     });
 
   return program;

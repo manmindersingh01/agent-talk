@@ -4,7 +4,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { randomUUID } from 'node:crypto';
 import { execa } from 'execa';
-import { makeProgram, type RunFn, type AskFn, type StartWatchFn, type LaunchChatFn, type ReadStdinFn } from '../src/cli.js';
+import { makeProgram, type RunFn, type AskFn, type StartWatchFn, type LaunchChatFn, type ReadStdinFn, type RunAuditFn } from '../src/cli.js';
 import type { RunOptions, RunOutcome } from '../src/conductor.js';
 import { configPath, loadConfig } from '../src/config.js';
 import { blessedPath, blessedDirPath } from '../src/blessed.js';
@@ -925,6 +925,33 @@ describe('cli', () => {
       expect(output).not.toContain(longSubject);
       // The first 60 chars should appear (possibly followed by clip indicator)
       expect(output).toContain('a'.repeat(60));
+    });
+  });
+
+  // ─── audit command ────────────────────────────────────────────────────────
+  describe('audit command', () => {
+    it('routes `audit abc123 --repo X` to the injected runAuditImpl with (X, "abc123")', async () => {
+      const calls: Array<{ repoDir: string; commitish: string }> = [];
+      const fakeRunAudit: RunAuditFn = async (repoDir, commitish, _deps) => {
+        calls.push({ repoDir, commitish });
+        return { verdict: 'PASS' };
+      };
+      const program = makeProgram(undefined, undefined, undefined, undefined, undefined, fakeRunAudit);
+      await program.parseAsync(['node', 'tribunal', 'audit', 'abc123', '--repo', '/some/repo']);
+      expect(calls).toHaveLength(1);
+      expect(calls[0]!.repoDir).toBe('/some/repo');
+      expect(calls[0]!.commitish).toBe('abc123');
+    });
+
+    it('routes `audit a..b --repo X` with the range as the commitish', async () => {
+      const calls: Array<{ repoDir: string; commitish: string }> = [];
+      const fakeRunAudit: RunAuditFn = async (repoDir, commitish, _deps) => {
+        calls.push({ repoDir, commitish });
+        return { verdict: 'PASS' };
+      };
+      const program = makeProgram(undefined, undefined, undefined, undefined, undefined, fakeRunAudit);
+      await program.parseAsync(['node', 'tribunal', 'audit', 'abc123..def456', '--repo', '/repo']);
+      expect(calls[0]!.commitish).toBe('abc123..def456');
     });
   });
 });

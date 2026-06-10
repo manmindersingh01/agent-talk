@@ -153,6 +153,20 @@ export async function countCommits(
   return parseInt(stdout.trim(), 10);
 }
 
+/**
+ * Resolve a git ref to its full 40-char commit SHA.
+ * Uses `git rev-parse --verify <ref>^{commit}` so non-commit objects are rejected.
+ * Throws `unknown commit: <ref>` on failure.
+ */
+export async function resolveRef(repoDir: string, ref: string): Promise<string> {
+  try {
+    const { stdout } = await git(repoDir, ['rev-parse', '--verify', `${ref}^{commit}`]);
+    return stdout.trim();
+  } catch {
+    throw new Error(`unknown commit: ${ref}`);
+  }
+}
+
 export async function removeWorktree(repoDir: string, wt: Worktree): Promise<void> {
   await git(repoDir, ['worktree', 'remove', '--force', wt.dir]);
   try {
