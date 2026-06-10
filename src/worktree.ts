@@ -67,6 +67,21 @@ export async function changedFiles(repoDir: string, baseRef: string, headRef: st
  * Return the content of filePath at the given ref, or null if the file does not exist at that ref.
  * Uses `git show ref:filePath`. Never reads from the working tree.
  */
+/**
+ * Return all files tracked by git in repoDir (`git ls-files`), split by newline,
+ * empty strings dropped. Returns an empty array if git is unavailable or repoDir
+ * is not inside a git repository.
+ */
+export async function trackedFiles(repoDir: string): Promise<string[]> {
+  try {
+    const { stdout } = await git(repoDir, ['ls-files']);
+    return stdout.split('\n').filter((l) => l.length > 0);
+  } catch {
+    // Not a git repo, git unavailable, or other error — treat as empty list
+    return [];
+  }
+}
+
 export async function fileAtRef(repoDir: string, ref: string, filePath: string): Promise<string | null> {
   try {
     // Safe: execa uses argv[], not a shell; git rejects invalid revision forms.

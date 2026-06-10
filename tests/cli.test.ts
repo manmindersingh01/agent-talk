@@ -3,12 +3,14 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { randomUUID } from 'node:crypto';
+import { execa } from 'execa';
 import { makeProgram, type RunFn, type AskFn, type StartWatchFn, type LaunchChatFn, type ReadStdinFn } from '../src/cli.js';
 import type { RunOptions, RunOutcome } from '../src/conductor.js';
 import { configPath, loadConfig } from '../src/config.js';
-import { blessedPath } from '../src/blessed.js';
+import { blessedPath, blessedDirPath } from '../src/blessed.js';
 import { intentPath } from '../src/intent.js';
 import { TRIBUNAL_BLOCK_BEGIN, TRIBUNAL_BLOCK_END } from '../src/onboard.js';
+import { makeTempRepo, cleanup } from './helpers/tempRepo.js';
 
 function makeTmpDir(): Promise<string> {
   const dir = path.join(os.tmpdir(), `tribunal-cli-test-${randomUUID().slice(0, 8)}`);
@@ -238,10 +240,13 @@ describe('cli', () => {
       expect(agentsMd).toContain(TRIBUNAL_BLOCK_END);
     });
 
-    it('init with existing spec.md and ask returning "" blesses spec.md and prints line', async () => {
-      tmpDir = await makeTmpDir();
-      // Write spec.md
+    it('init with committed spec.md and ask returning "" blesses spec.md and prints line', async () => {
+      // Need a real git repo so trackedFiles (git ls-files) works
+      tmpDir = await makeTempRepo();
+      // Commit spec.md so it appears in git ls-files
       await fs.writeFile(path.join(tmpDir, 'spec.md'), 'goal: build something\nscope: wide', 'utf8');
+      await execa('git', ['-C', tmpDir, 'add', 'spec.md']);
+      await execa('git', ['-C', tmpDir, 'commit', '-q', '-m', 'add spec']);
       // ask always returns '' (default y for agent/mode prompts and spec question)
       const fakeAsk: AskFn = async () => '';
       const logs: string[] = [];
@@ -252,23 +257,24 @@ describe('cli', () => {
       } finally {
         spy.mockRestore();
       }
-      // blessed.md must exist
-      const blessedFile = blessedPath(tmpDir);
-      const blessedContent = await fs.readFile(blessedFile, 'utf8');
+      // Tree-blessed file must exist at .tribunal/blessed/spec.md
+      const blessedTreeFile = path.join(blessedDirPath(tmpDir), 'spec.md');
+      const blessedContent = await fs.readFile(blessedTreeFile, 'utf8');
       expect(blessedContent).toContain('build something');
-      // print line
-      expect(logs.join('\n')).toMatch(/blessed spec\.md as standing intent/);
+      // printed each path then blessed N
+      expect(logs.join('\n')).toMatch(/  - spec\.md/);
+      expect(logs.join('\n')).toMatch(/blessed 1 spec file\(s\) as standing intent/);
     });
 
-    it('init with existing spec.md and ask returning "n" skips blessing and prints skip line', async () => {
-      tmpDir = await makeTmpDir();
+    it('init with committed spec.md and ask returning "n" skips blessing and prints skip line', async () => {
+      tmpDir = await makeTempRepo();
       await fs.writeFile(path.join(tmpDir, 'spec.md'), 'goal: something', 'utf8');
+      await execa('git', ['-C', tmpDir, 'add', 'spec.md']);
+      await execa('git', ['-C', tmpDir, 'commit', '-q', '-m', 'add spec']);
       // ask returns '' for worker/mode but 'n' for the spec blessing question
-      let callCount = 0;
       const fakeAsk: AskFn = async (question) => {
-        callCount++;
-        // The spec question contains 'bless existing'
-        if (question.includes('bless existing')) return 'n';
+        // The spec question mentions 'bless these'
+        if (question.includes('bless these')) return 'n';
         return ''; // defaults for worker/observer/mode
       };
       const logs: string[] = [];
@@ -279,19 +285,20 @@ describe('cli', () => {
       } finally {
         spy.mockRestore();
       }
-      // blessed.md must NOT exist
-      const blessedFile = blessedPath(tmpDir);
-      await expect(fs.access(blessedFile)).rejects.toThrow();
-      expect(logs.join('\n')).toMatch(/skipped blessing spec\.md/);
+      // Tree blessed dir must NOT have spec.md
+      const blessedTreeFile = path.join(blessedDirPath(tmpDir), 'spec.md');
+      await expect(fs.access(blessedTreeFile)).rejects.toThrow();
+      expect(logs.join('\n')).toMatch(/skipped blessing/);
     });
 
     it('init with --bless-spec flag blesses without calling ask for the spec question', async () => {
-      tmpDir = await makeTmpDir();
+      tmpDir = await makeTempRepo();
       await fs.writeFile(path.join(tmpDir, 'spec.md'), 'goal: build widget', 'utf8');
-      // ask fn that throws if called for the spec question — worker/mode may still use ask
-      // We provide --worker/--observer/--mode so ONLY the spec question would ask
+      await execa('git', ['-C', tmpDir, 'add', 'spec.md']);
+      await execa('git', ['-C', tmpDir, 'commit', '-q', '-m', 'add spec']);
+      // ask fn that throws if called for the spec question
       const noSpecAsk: AskFn = async (question) => {
-        if (question.includes('bless existing')) throw new Error('ask should not be called for spec with --bless-spec');
+        if (question.includes('bless these')) throw new Error('ask should not be called for spec with --bless-spec');
         return '';
       };
       const logs: string[] = [];
@@ -307,17 +314,19 @@ describe('cli', () => {
       } finally {
         spy.mockRestore();
       }
-      const blessedFile = blessedPath(tmpDir);
-      const blessedContent = await fs.readFile(blessedFile, 'utf8');
+      const blessedTreeFile = path.join(blessedDirPath(tmpDir), 'spec.md');
+      const blessedContent = await fs.readFile(blessedTreeFile, 'utf8');
       expect(blessedContent).toContain('build widget');
-      expect(logs.join('\n')).toMatch(/blessed spec\.md as standing intent/);
+      expect(logs.join('\n')).toMatch(/blessed 1 spec file\(s\) as standing intent/);
     });
 
     it('init with --no-bless-spec flag skips blessing without asking', async () => {
-      tmpDir = await makeTmpDir();
+      tmpDir = await makeTempRepo();
       await fs.writeFile(path.join(tmpDir, 'spec.md'), 'goal: build widget', 'utf8');
+      await execa('git', ['-C', tmpDir, 'add', 'spec.md']);
+      await execa('git', ['-C', tmpDir, 'commit', '-q', '-m', 'add spec']);
       const noSpecAsk: AskFn = async (question) => {
-        if (question.includes('bless existing')) throw new Error('ask should not be called for spec with --no-bless-spec');
+        if (question.includes('bless these')) throw new Error('ask should not be called for spec with --no-bless-spec');
         return '';
       };
       const logs: string[] = [];
@@ -333,17 +342,19 @@ describe('cli', () => {
       } finally {
         spy.mockRestore();
       }
-      const blessedFile = blessedPath(tmpDir);
-      await expect(fs.access(blessedFile)).rejects.toThrow();
-      expect(logs.join('\n')).toMatch(/skipped blessing spec\.md/);
+      const blessedTreeFile = path.join(blessedDirPath(tmpDir), 'spec.md');
+      await expect(fs.access(blessedTreeFile)).rejects.toThrow();
+      expect(logs.join('\n')).toMatch(/skipped blessing/);
     });
 
-    it('init with no spec.md does not ask the spec question', async () => {
-      tmpDir = await makeTmpDir();
-      // no spec.md written
+    it('init with no tracked spec files does not ask the spec question', async () => {
+      // Use a real git repo but do NOT commit any spec.md
+      tmpDir = await makeTempRepo();
+      // Write spec.md to disk but do NOT commit it — so ls-files won't see it
+      await fs.writeFile(path.join(tmpDir, 'spec.md'), 'goal: something', 'utf8');
       let specQuestionAsked = false;
       const fakeAsk: AskFn = async (question) => {
-        if (question.includes('bless existing')) specQuestionAsked = true;
+        if (question.includes('bless these')) specQuestionAsked = true;
         return '';
       };
       const spy = vi.spyOn(console, 'log').mockImplementation(() => {});
@@ -356,15 +367,18 @@ describe('cli', () => {
       expect(specQuestionAsked).toBe(false);
     });
 
-    it('init with pre-existing blessed.md does not ask the spec question', async () => {
-      tmpDir = await makeTmpDir();
+    it('init with standing intent already present does not ask the spec question', async () => {
+      tmpDir = await makeTempRepo();
+      // Commit spec.md
       await fs.writeFile(path.join(tmpDir, 'spec.md'), 'goal: something', 'utf8');
-      // Pre-create blessed.md
+      await execa('git', ['-C', tmpDir, 'add', 'spec.md']);
+      await execa('git', ['-C', tmpDir, 'commit', '-q', '-m', 'add spec']);
+      // Pre-create legacy blessed.md (which loadStandingIntent will find)
       await fs.mkdir(path.join(tmpDir, '.tribunal'), { recursive: true });
       await fs.writeFile(path.join(tmpDir, '.tribunal', 'blessed.md'), 'prior blessing', 'utf8');
       let specQuestionAsked = false;
       const fakeAsk: AskFn = async (question) => {
-        if (question.includes('bless existing')) specQuestionAsked = true;
+        if (question.includes('bless these')) specQuestionAsked = true;
         return '';
       };
       const spy = vi.spyOn(console, 'log').mockImplementation(() => {});
@@ -379,6 +393,69 @@ describe('cli', () => {
       // blessed.md should still have old content (not re-blessed)
       const blessedContent = await fs.readFile(path.join(tmpDir, '.tribunal', 'blessed.md'), 'utf8');
       expect(blessedContent).toContain('prior blessing');
+    });
+
+    it('nested docs/superpowers/specs/a.md discovered with default patterns, blessed on "" answer', async () => {
+      tmpDir = await makeTempRepo();
+      // Create and commit a nested spec file
+      await fs.mkdir(path.join(tmpDir, 'docs', 'superpowers', 'specs'), { recursive: true });
+      await fs.writeFile(
+        path.join(tmpDir, 'docs', 'superpowers', 'specs', 'a.md'),
+        '# Nested spec\ngoal: test nested discovery',
+        'utf8',
+      );
+      await execa('git', ['-C', tmpDir, 'add', '-A']);
+      await execa('git', ['-C', tmpDir, 'commit', '-q', '-m', 'add nested spec']);
+      const fakeAsk: AskFn = async () => '';
+      const logs: string[] = [];
+      const spy = vi.spyOn(console, 'log').mockImplementation((msg: string) => { logs.push(msg); });
+      try {
+        const program = makeProgram(undefined, fakeAsk);
+        await program.parseAsync(['node', 'tribunal', 'init', '--repo', tmpDir,
+          '--worker', 'claude', '--observer', 'codex', '--mode', 'approval']);
+      } finally {
+        spy.mockRestore();
+      }
+      // The nested file must be found and blessed in the tree store
+      const blessedTreeFile = path.join(blessedDirPath(tmpDir), 'docs/superpowers/specs/a.md');
+      const blessedContent = await fs.readFile(blessedTreeFile, 'utf8');
+      expect(blessedContent).toContain('Nested spec');
+      expect(logs.join('\n')).toMatch(/  - docs\/superpowers\/specs\/a\.md/);
+      expect(logs.join('\n')).toMatch(/blessed 1 spec file\(s\) as standing intent/);
+    });
+
+    it('--spec-patterns wiki/**/*.md discovers only wiki files and saves patterns to config', async () => {
+      tmpDir = await makeTempRepo();
+      // Commit a wiki spec file
+      await fs.mkdir(path.join(tmpDir, 'wiki'), { recursive: true });
+      await fs.writeFile(path.join(tmpDir, 'wiki', 'overview.md'), '# wiki overview', 'utf8');
+      // Also commit spec.md — should NOT be discovered under wiki pattern
+      await fs.writeFile(path.join(tmpDir, 'spec.md'), '# root spec', 'utf8');
+      await execa('git', ['-C', tmpDir, 'add', '-A']);
+      await execa('git', ['-C', tmpDir, 'commit', '-q', '-m', 'add wiki + spec']);
+      const fakeAsk: AskFn = async () => '';
+      const logs: string[] = [];
+      const spy = vi.spyOn(console, 'log').mockImplementation((msg: string) => { logs.push(msg); });
+      try {
+        const program = makeProgram(undefined, fakeAsk);
+        await program.parseAsync([
+          'node', 'tribunal', 'init',
+          '--repo', tmpDir,
+          '--worker', 'claude', '--observer', 'codex', '--mode', 'approval',
+          '--spec-patterns', 'wiki/**/*.md',
+        ]);
+      } finally {
+        spy.mockRestore();
+      }
+      // Patterns saved to config
+      const config = await loadConfig(tmpDir);
+      expect(config?.specPatterns).toEqual(['wiki/**/*.md']);
+      // wiki file blessed
+      const blessedTreeFile = path.join(blessedDirPath(tmpDir), 'wiki/overview.md');
+      const blessedContent = await fs.readFile(blessedTreeFile, 'utf8');
+      expect(blessedContent).toContain('wiki overview');
+      // spec.md NOT listed in discovery output
+      expect(logs.join('\n')).not.toContain('spec.md');
     });
 
     it('creates .claude/settings.json with capture-intent hook after init', async () => {

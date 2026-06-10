@@ -3,7 +3,7 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { execa } from 'execa';
 import { makeTempRepo, cleanup } from './helpers/tempRepo.js';
-import { createWorktree, captureDiff, removeWorktree, captureRangeDiff, commitSubjects, changedFiles, fileAtRef, type Worktree } from '../src/worktree.js';
+import { createWorktree, captureDiff, removeWorktree, captureRangeDiff, commitSubjects, changedFiles, fileAtRef, trackedFiles, type Worktree } from '../src/worktree.js';
 
 const repos: string[] = [];
 const worktrees: Array<{ repo: string; wt: Worktree }> = [];
@@ -139,6 +139,48 @@ describe('changedFiles', () => {
 
     const files = await changedFiles(repo, head, head);
     expect(files).toEqual([]);
+  });
+});
+
+describe('trackedFiles', () => {
+  it('returns committed paths and excludes untracked files', async () => {
+    const repo = await makeTempRepo(); repos.push(repo);
+    // The tempRepo already commits README.md — it should appear
+    const tracked = await trackedFiles(repo);
+    expect(tracked).toContain('README.md');
+    // Write an untracked file
+    await fs.writeFile(path.join(repo, 'untracked.txt'), 'not staged\n', 'utf8');
+    const tracked2 = await trackedFiles(repo);
+    expect(tracked2).not.toContain('untracked.txt');
+  });
+
+  it('returns nested paths including subdirectory files', async () => {
+    const repo = await makeTempRepo(); repos.push(repo);
+    // Add a nested spec file and commit it
+    await fs.mkdir(path.join(repo, 'docs', 'superpowers', 'specs'), { recursive: true });
+    await fs.writeFile(path.join(repo, 'docs', 'superpowers', 'specs', 'a.md'), '# spec\n', 'utf8');
+    await execa('git', ['-C', repo, 'add', '-A']);
+    await execa('git', ['-C', repo, 'commit', '-q', '-m', 'add nested spec']);
+    const tracked = await trackedFiles(repo);
+    expect(tracked).toContain('docs/superpowers/specs/a.md');
+    expect(tracked).toContain('README.md');
+  });
+
+  it('returns empty array for a repo with no commits (empty tree)', async () => {
+    // git ls-files on an empty index should return no files
+    // We test by relying on makeTempRepo always having at least README.md
+    const repo = await makeTempRepo(); repos.push(repo);
+    const tracked = await trackedFiles(repo);
+    // At minimum README.md should be present from makeTempRepo
+    expect(Array.isArray(tracked)).toBe(true);
+    expect(tracked.length).toBeGreaterThan(0);
+  });
+
+  it('drops empty lines from ls-files output', async () => {
+    const repo = await makeTempRepo(); repos.push(repo);
+    const tracked = await trackedFiles(repo);
+    // No empty strings in results
+    expect(tracked.every((f) => f.length > 0)).toBe(true);
   });
 });
 

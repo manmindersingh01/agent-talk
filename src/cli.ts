@@ -17,12 +17,13 @@ import {
   saveConfig,
   ensureTribunalIgnored,
   loadConfig,
-  TRIBUNAL_LOCAL_DIR,
 } from './config.js';
 import { ensureAgentInstructions, ensurePromptHook } from './onboard.js';
+import { trackedFiles, changedFiles, fileAtRef } from './worktree.js';
+import { matchSpecFiles, DEFAULT_SPEC_PATTERNS } from './specmatch.js';
+import { saveBlessedFile, loadStandingIntent, saveBlessed, loadBlessed } from './blessed.js';
 import { loadState, saveState, currentHead } from './state.js';
 import { watchCommits } from './watcher.js';
-import { changedFiles, fileAtRef } from './worktree.js';
 import { verifyDelta } from './conductor.js';
 import { appendHistoryLine } from './history.js';
 import { startWatch } from './watch.js';
@@ -31,7 +32,6 @@ import { launchChat, makeRealChatDeps, shq } from './chat.js';
 import type { ChatDeps } from './chat.js';
 import { appendIntent, loadIntentSince } from './intent.js';
 import { APPROVAL_TIMEOUT_MS } from './watch.js';
-import { saveBlessed, loadBlessed } from './blessed.js';
 import { makeDistiller } from './distill.js';
 
 export type RunFn = (opts: RunOptions) => Promise<RunOutcome>;
@@ -204,9 +204,10 @@ export function makeProgram(
     .addOption(new Option('--worker <agent>', 'agent that implements changes').choices(['claude', 'codex']))
     .addOption(new Option('--observer <agent>', 'agent that verifies changes').choices(['claude', 'codex']))
     .addOption(new Option('--mode <mode>', 'autonomy mode').choices(['approval', 'auto']))
-    .option('--bless-spec', 'bless existing spec file as standing intent without prompting')
-    .option('--no-bless-spec', 'skip blessing the existing spec file without prompting')
-    .action(async (options: { repo: string; worker?: string; observer?: string; mode?: string; blessSpec?: boolean }) => {
+    .option('--bless-spec', 'bless existing spec files as standing intent without prompting')
+    .option('--no-bless-spec', 'skip blessing existing spec files without prompting')
+    .option('--spec-patterns <patterns>', 'comma-separated glob patterns for spec/plan files')
+    .action(async (options: { repo: string; worker?: string; observer?: string; mode?: string; blessSpec?: boolean; specPatterns?: string }) => {
       const repoDir = options.repo;
 
       // Resolve worker: flag → prompt
@@ -224,6 +225,11 @@ export function makeProgram(
         ? ModeSchema.parse(options.mode)
         : await promptMode('approval', ask);
 
+      // Resolve spec patterns: flag → defaults
+      const specPatterns: string[] = options.specPatterns
+        ? options.specPatterns.split(',').map((p) => p.trim()).filter((p) => p.length > 0)
+        : DEFAULT_SPEC_PATTERNS;
+
       // Independence check
       if (worker !== observer) {
         console.log(`✅ worker=${worker} observer=${observer} — independent vendors`);
@@ -231,14 +237,14 @@ export function makeProgram(
         console.warn(`⚠️  worker and observer are the same vendor — independence is zero; this gate is weak`);
       }
 
-      await saveConfig(repoDir, { worker, observer, mode, specPatterns: ['spec.md'] });
+      await saveConfig(repoDir, { worker, observer, mode, specPatterns });
 
       const modified = await ensureTribunalIgnored(repoDir);
       if (modified) {
         console.log('added .tribunal/ to .gitignore');
       }
 
-      const instructionsChanged = await ensureAgentInstructions(repoDir);
+      const instructionsChanged = await ensureAgentInstructions(repoDir, specPatterns);
       if (instructionsChanged) {
         console.log('added tribunal block to CLAUDE.md + AGENTS.md');
       }
@@ -258,48 +264,51 @@ export function makeProgram(
 
       console.log(`config saved to ${configPath(repoDir)}`);
 
-      // Spec-blessing onboarding: load saved config to get specPatterns
-      const savedConfig = await loadConfig(repoDir);
-      // TODO(task4): full multi-file handling
-      const specPath = savedConfig?.specPatterns[0] ?? 'spec.md';
-      const specFilePath = path.join(repoDir, specPath);
-      const blessedFilePath = path.join(repoDir, TRIBUNAL_LOCAL_DIR, 'blessed.md');
+      // Spec-blessing onboarding: discover tracked spec files, bless if not yet blessed
+      const tracked = await trackedFiles(repoDir);
+      const found = matchSpecFiles(specPatterns, tracked);
 
-      // Check conditions: spec file exists+non-empty, blessed.md not yet present
-      let specContent: string | null = null;
-      try {
-        const raw = await fs.readFile(specFilePath, 'utf8');
-        if (raw.trim().length > 0) specContent = raw.trim();
-      } catch (cause: unknown) {
-        if ((cause as NodeJS.ErrnoException).code !== 'ENOENT') throw cause;
+      // Filter to files that exist on disk and are non-empty
+      const foundWithContent: Array<{ relPath: string; content: string }> = [];
+      for (const relPath of found) {
+        try {
+          const raw = await fs.readFile(path.join(repoDir, relPath), 'utf8');
+          if (raw.trim().length > 0) {
+            foundWithContent.push({ relPath, content: raw.trim() });
+          }
+        } catch (cause: unknown) {
+          if ((cause as NodeJS.ErrnoException).code !== 'ENOENT') throw cause;
+          // file deleted after commit — skip
+        }
       }
 
-      let blessedExists = false;
-      try {
-        await fs.access(blessedFilePath);
-        blessedExists = true;
-      } catch {
-        // does not exist
-      }
-
-      if (specContent !== null && !blessedExists) {
+      // Only offer blessing if there are files AND no standing intent yet
+      const standingIntent = await loadStandingIntent(repoDir);
+      if (foundWithContent.length > 0 && standingIntent === null) {
         let shouldBless: boolean;
         if (options.blessSpec === true) {
           shouldBless = true;
         } else if (options.blessSpec === false) {
           shouldBless = false;
         } else {
-          // Ask interactively
-          const answer = await ask(`bless existing ${specPath} as standing intent? (y/n) [y]: `, 'y');
+          // Print the discovered paths then ask
+          for (const { relPath } of foundWithContent) {
+            console.log(`  - ${relPath}`);
+          }
+          const answer = await ask(
+            `bless these ${foundWithContent.length} existing spec files as standing intent? (y/n) [y]: `,
+            'y',
+          );
           shouldBless = answer === '' || answer.toLowerCase() === 'y';
         }
 
         if (shouldBless) {
-          await saveBlessed(repoDir, specContent, specPath);
-          const lineCount = specContent.split('\n').length;
-          console.log(`blessed ${specPath} as standing intent (${lineCount} lines)`);
+          for (const { relPath, content } of foundWithContent) {
+            await saveBlessedFile(repoDir, relPath, content, relPath);
+          }
+          console.log(`blessed ${foundWithContent.length} spec file(s) as standing intent`);
         } else {
-          console.log(`skipped blessing ${specPath}`);
+          console.log(`skipped blessing ${foundWithContent.length} spec file(s)`);
         }
       }
     });

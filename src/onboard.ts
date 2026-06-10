@@ -5,7 +5,8 @@ import { shq } from './chat.js';
 export const TRIBUNAL_BLOCK_BEGIN = '<!-- tribunal:begin -->';
 export const TRIBUNAL_BLOCK_END = '<!-- tribunal:end -->';
 
-export function tribunalInstructionsBlock(): string {
+export function tribunalInstructionsBlock(specPatterns: string[]): string {
+  const locations = specPatterns.join(', ');
   return `${TRIBUNAL_BLOCK_BEGIN}
 ## Tribunal verification gate (auto-managed — do not edit inside markers)
 This repository is gated by Tribunal: an independent agent verifies each commit's
@@ -15,10 +16,11 @@ delta against what the user asked for.
 2. The commit message must describe WHAT THE USER ASKED FOR (the intent), not
    implementation details.
 3. Never amend, squash, or rebase commits that Tribunal has already verified.
-4. Maintain \`spec.md\` at the repo root: if it does not exist, create it from the
-   user's first instruction (goal, scope, conventions). Update it IN THE SAME COMMIT
-   whenever the user's direction changes or new conventions emerge.
-   Keep it short and current — it is the project's standing intent.
+4. Maintain the project's specs/plans under these locations: ${locations}.
+   If no spec exists yet, create \`spec.md\` from the user's first instruction
+   (goal, scope, conventions). Update the relevant spec IN THE SAME COMMIT
+   whenever the user's direction changes or new conventions emerge. Keep specs
+   short and current — they are the project's standing intent.
 ${TRIBUNAL_BLOCK_END}`;
 }
 
@@ -29,8 +31,8 @@ ${TRIBUNAL_BLOCK_END}`;
  * - Block absent → append (blank-line separated; handle missing trailing newline).
  * Returns true if the file was written, false if already up-to-date.
  */
-async function upsertBlock(filePath: string): Promise<boolean> {
-  const block = tribunalInstructionsBlock();
+async function upsertBlock(filePath: string, specPatterns: string[]): Promise<boolean> {
+  const block = tribunalInstructionsBlock(specPatterns);
 
   let content: string | null = null;
   try {
@@ -71,10 +73,10 @@ async function upsertBlock(filePath: string): Promise<boolean> {
  * appends to existing files that lack the block.
  * Returns true if either file was modified. Idempotent: second call returns false.
  */
-export async function ensureAgentInstructions(repoDir: string): Promise<boolean> {
+export async function ensureAgentInstructions(repoDir: string, specPatterns: string[]): Promise<boolean> {
   const [claudeChanged, agentsChanged] = await Promise.all([
-    upsertBlock(path.join(repoDir, 'CLAUDE.md')),
-    upsertBlock(path.join(repoDir, 'AGENTS.md')),
+    upsertBlock(path.join(repoDir, 'CLAUDE.md'), specPatterns),
+    upsertBlock(path.join(repoDir, 'AGENTS.md'), specPatterns),
   ]);
   return claudeChanged || agentsChanged;
 }

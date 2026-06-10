@@ -43,31 +43,51 @@ describe('onboard module', () => {
 
   describe('tribunalInstructionsBlock', () => {
     it('wraps content with begin and end markers', () => {
-      const block = tribunalInstructionsBlock();
+      const block = tribunalInstructionsBlock(['spec.md']);
       expect(block.startsWith(TRIBUNAL_BLOCK_BEGIN)).toBe(true);
       expect(block.endsWith(TRIBUNAL_BLOCK_END)).toBe(true);
     });
 
     it('contains required commit discipline instructions', () => {
-      const block = tribunalInstructionsBlock();
+      const block = tribunalInstructionsBlock(['spec.md']);
       expect(block).toContain('Tribunal');
       expect(block).toContain('commit');
     });
 
-    it('contains spec.md maintenance instruction', () => {
-      const block = tribunalInstructionsBlock();
-      expect(block).toContain('Maintain `spec.md`');
+    it('contains IN THE SAME COMMIT instruction', () => {
+      const block = tribunalInstructionsBlock(['spec.md']);
+      expect(block).toContain('IN THE SAME COMMIT');
     });
 
-    it('contains IN THE SAME COMMIT instruction', () => {
-      const block = tribunalInstructionsBlock();
-      expect(block).toContain('IN THE SAME COMMIT');
+    it('embeds a single pattern in the block', () => {
+      const block = tribunalInstructionsBlock(['spec.md']);
+      expect(block).toContain('spec.md');
+    });
+
+    it('embeds multiple patterns joined by comma-space', () => {
+      const patterns = ['spec.md', 'specs/**/*.md', 'docs/**/plans/**/*.md'];
+      const block = tribunalInstructionsBlock(patterns);
+      expect(block).toContain('spec.md, specs/**/*.md, docs/**/plans/**/*.md');
+    });
+
+    it('in-place upgrade: replacing old block containing Maintain spec.md with new block embeds patterns', () => {
+      // Simulate an old block (item 4 had hardcoded spec.md reference)
+      const oldBlock = `${TRIBUNAL_BLOCK_BEGIN}
+## Tribunal verification gate (auto-managed — do not edit inside markers)
+1. commit
+4. Maintain \`spec.md\`
+${TRIBUNAL_BLOCK_END}`;
+      const newBlock = tribunalInstructionsBlock(['specs/**/*.md']);
+      // New block must contain the new pattern, NOT the old hardcoded spec.md text
+      expect(newBlock).toContain('specs/**/*.md');
+      // And old block is distinct from new block (replace would fire)
+      expect(oldBlock).not.toBe(newBlock);
     });
   });
 
   describe('ensureAgentInstructions', () => {
     it('creates CLAUDE.md and AGENTS.md with the block when neither exists', async () => {
-      const changed = await ensureAgentInstructions(tmpDir);
+      const changed = await ensureAgentInstructions(tmpDir, ['spec.md']);
       expect(changed).toBe(true);
 
       const claudeMd = await fs.readFile(path.join(tmpDir, 'CLAUDE.md'), 'utf8');
@@ -80,11 +100,11 @@ describe('onboard module', () => {
     });
 
     it('is idempotent: second call returns false and files are unchanged', async () => {
-      await ensureAgentInstructions(tmpDir);
+      await ensureAgentInstructions(tmpDir, ['spec.md']);
       const claudeMdAfterFirst = await fs.readFile(path.join(tmpDir, 'CLAUDE.md'), 'utf8');
       const agentsMdAfterFirst = await fs.readFile(path.join(tmpDir, 'AGENTS.md'), 'utf8');
 
-      const changed = await ensureAgentInstructions(tmpDir);
+      const changed = await ensureAgentInstructions(tmpDir, ['spec.md']);
       expect(changed).toBe(false);
 
       const claudeMdAfterSecond = await fs.readFile(path.join(tmpDir, 'CLAUDE.md'), 'utf8');
@@ -98,7 +118,7 @@ describe('onboard module', () => {
       const existingContent = '# My Project\n\nSome existing content.\n';
       await fs.writeFile(path.join(tmpDir, 'CLAUDE.md'), existingContent, 'utf8');
 
-      await ensureAgentInstructions(tmpDir);
+      await ensureAgentInstructions(tmpDir, ['spec.md']);
 
       const content = await fs.readFile(path.join(tmpDir, 'CLAUDE.md'), 'utf8');
       expect(content).toContain('# My Project');
@@ -111,7 +131,7 @@ describe('onboard module', () => {
       const existingContent = '# Agents\n\nSome agent config.\n';
       await fs.writeFile(path.join(tmpDir, 'AGENTS.md'), existingContent, 'utf8');
 
-      await ensureAgentInstructions(tmpDir);
+      await ensureAgentInstructions(tmpDir, ['spec.md']);
 
       const content = await fs.readFile(path.join(tmpDir, 'AGENTS.md'), 'utf8');
       expect(content).toContain('# Agents');
@@ -125,7 +145,7 @@ describe('onboard module', () => {
       const fullContent = `# Header\n\n${staleBlock}\n\n## Footer\n`;
       await fs.writeFile(path.join(tmpDir, 'CLAUDE.md'), fullContent, 'utf8');
 
-      const changed = await ensureAgentInstructions(tmpDir);
+      const changed = await ensureAgentInstructions(tmpDir, ['spec.md']);
       expect(changed).toBe(true);
 
       const content = await fs.readFile(path.join(tmpDir, 'CLAUDE.md'), 'utf8');
@@ -135,13 +155,13 @@ describe('onboard module', () => {
       expect(content).toContain(TRIBUNAL_BLOCK_BEGIN);
       expect(content).toContain(TRIBUNAL_BLOCK_END);
       // The new canonical block content should be there
-      expect(content).toContain(tribunalInstructionsBlock());
+      expect(content).toContain(tribunalInstructionsBlock(['spec.md']));
     });
 
     it('appends block with blank-line separator when file has no trailing newline', async () => {
       await fs.writeFile(path.join(tmpDir, 'CLAUDE.md'), '# Header', 'utf8');
 
-      await ensureAgentInstructions(tmpDir);
+      await ensureAgentInstructions(tmpDir, ['spec.md']);
 
       const content = await fs.readFile(path.join(tmpDir, 'CLAUDE.md'), 'utf8');
       expect(content).toContain('# Header');
@@ -164,26 +184,26 @@ ${TRIBUNAL_BLOCK_END}`;
       await fs.writeFile(path.join(tmpDir, 'CLAUDE.md'), fullContent, 'utf8');
       await fs.writeFile(path.join(tmpDir, 'AGENTS.md'), fullContent, 'utf8');
 
-      const changed = await ensureAgentInstructions(tmpDir);
+      const changed = await ensureAgentInstructions(tmpDir, ['spec.md']);
       expect(changed).toBe(true);
 
       const claudeMd = await fs.readFile(path.join(tmpDir, 'CLAUDE.md'), 'utf8');
       // In-place: surrounding content preserved
       expect(claudeMd).toContain('# Header');
       expect(claudeMd).toContain('## Footer');
-      // New item 4 present
-      expect(claudeMd).toContain('Maintain `spec.md`');
+      // New item 4 present — now uses pattern-based location text
+      expect(claudeMd).toContain('spec.md');
       expect(claudeMd).toContain('IN THE SAME COMMIT');
     });
 
     it('returns true when only one of the two files needs updating', async () => {
       // Pre-populate both files with the current block so first call is a no-op
-      await ensureAgentInstructions(tmpDir);
+      await ensureAgentInstructions(tmpDir, ['spec.md']);
       // Now write a stale block to just AGENTS.md
       const staleBlock = `${TRIBUNAL_BLOCK_BEGIN}\nOLD\n${TRIBUNAL_BLOCK_END}`;
       await fs.writeFile(path.join(tmpDir, 'AGENTS.md'), staleBlock, 'utf8');
 
-      const changed = await ensureAgentInstructions(tmpDir);
+      const changed = await ensureAgentInstructions(tmpDir, ['spec.md']);
       expect(changed).toBe(true);
     });
   });
