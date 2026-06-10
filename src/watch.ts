@@ -193,7 +193,9 @@ export async function startWatch(repoDir: string, deps: WatchDeps): Promise<Watc
       } else {
         const noContractLines = [`verify ${short(base)}..${short(head)} against: "(commit messages)"`];
         if (specChanged) {
-          noContractLines.push(`  note: this commit updates ${config.specPath} — it will be blessed on PASS`);
+          // Fallback contract is not user-authored — the guardrail will refuse to
+          // bless. Tell the truth, and how to fix it, at the decision point.
+          noContractLines.push(`  note: this commit updates ${config.specPath} — it will NOT be blessed (no captured user intent); type the intent to bless it`);
         }
         noContractLines.push(`  Enter=accept · type the correct intent · s=skip this gate > `);
         question = noContractLines.join('\n');
@@ -266,6 +268,8 @@ export async function startWatch(repoDir: string, deps: WatchDeps): Promise<Watc
         intentSource,
         promptCount,
         intentConfirmed,
+        specChanged,
+        specBlessed: false,
       });
       return; // handler must not rethrow — watcher keeps running
     }
@@ -339,6 +343,8 @@ export async function startWatch(repoDir: string, deps: WatchDeps): Promise<Watc
             await saveBlessed(repoDir, content, config.specPath);
             specBlessed = true;
             out(`▸ ${config.specPath} updated and blessed as standing intent`);
+          } else {
+            out(`▸ ${config.specPath} changed but absent/empty at HEAD — not blessed`);
           }
         } catch {
           out(`⚠ failed to bless ${config.specPath} — gate outcome unaffected`);
