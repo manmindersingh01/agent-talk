@@ -588,6 +588,7 @@ export function makeProgram(
         loadIntentSince,
         commitTimeOf,
         commitSubjects,
+        loadState,
         workerAgent,
       };
 
@@ -630,6 +631,7 @@ export function makeProgram(
         loadIntentSince,
         commitTimeOf,
         commitSubjects,
+        loadState,
         workerAgent: reviewWorkerAgent,
       };
 

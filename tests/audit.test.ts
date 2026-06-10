@@ -80,6 +80,7 @@ function makeDeps(overrides: Partial<AuditDeps> = {}): {
     loadIntentSince: vi.fn().mockResolvedValue([]),
     commitTimeOf: vi.fn().mockResolvedValue('2026-06-10T10:00:00+00:00'),
     commitSubjects: vi.fn().mockResolvedValue([]),
+    loadState: vi.fn().mockResolvedValue(null),
     workerAgent: 'claude',
     ...overrides,
   };
@@ -92,6 +93,23 @@ function makeDeps(overrides: Partial<AuditDeps> = {}): {
 // ---------------------------------------------------------------------------
 
 describe('runAudit', () => {
+  it('reconstruction window uses the intentCursor boundary, not the previous case timestamp', async () => {
+    // Prompts captured DURING a verification land before that case record's `at`;
+    // only the cursor boundary includes them. Regression for the dogfood find.
+    const loadIntentSince = vi.fn().mockResolvedValue([]);
+    const { deps } = makeDeps({
+      loadCases: vi.fn().mockResolvedValue([
+        { at: '2026-06-10T09:00:00.000Z', head: 'other', verdict: 'PASS' },
+      ]),
+      loadState: vi.fn().mockResolvedValue({ baselineRef: 'x', intentCursor: '2026-06-10T08:00:00.000Z' }),
+      loadIntentSince,
+      resolveRef: vi.fn().mockImplementation(async (_repoDir: string, ref: string) =>
+        ref.endsWith('^') ? 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' : 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'),
+    });
+    await runAudit('/repo', 'abc123', deps);
+    expect(loadIntentSince).toHaveBeenCalledWith('/repo', '2026-06-10T08:00:00.000Z');
+  });
+
   it('single sha: resolves base as sha^ and head as sha', async () => {
     const resolveRef = vi.fn()
       .mockResolvedValueOnce(HEAD_SHA)   // HEAD_SHA when resolving the sha itself
@@ -399,6 +417,7 @@ describe('runAudit — Task 2: LLM context reconstruction', () => {
       loadCases,
       commitTimeOf: vi.fn().mockResolvedValue(COMMIT_TIME),
       commitSubjects: vi.fn().mockResolvedValue([]),
+    loadState: vi.fn().mockResolvedValue(null),
       loadIntentSince: vi.fn().mockResolvedValue([ENTRY_BEFORE_1, ENTRY_BEFORE_2]),
       ...overrides,
     });
@@ -419,6 +438,7 @@ describe('runAudit — Task 2: LLM context reconstruction', () => {
       loadCases,
       commitTimeOf: vi.fn().mockResolvedValue(COMMIT_TIME),
       commitSubjects: vi.fn().mockResolvedValue([]),
+    loadState: vi.fn().mockResolvedValue(null),
       loadIntentSince: vi.fn().mockResolvedValue(allEntries),
       makeDistill: vi.fn((): DistillFn => distillSpy),
       loadStandingIntent: vi.fn().mockResolvedValue(null),
@@ -457,6 +477,7 @@ describe('runAudit — Task 2: LLM context reconstruction', () => {
       loadCases,
       commitTimeOf: vi.fn().mockResolvedValue(COMMIT_TIME),
       commitSubjects: vi.fn().mockResolvedValue([]),
+    loadState: vi.fn().mockResolvedValue(null),
       loadIntentSince,
     });
     await runAudit('/repo', 'abc123', deps);
@@ -498,6 +519,7 @@ describe('runAudit — Task 2: LLM context reconstruction', () => {
       loadCases,
       commitTimeOf: vi.fn().mockResolvedValue(COMMIT_TIME),
       commitSubjects: vi.fn().mockResolvedValue([]),
+    loadState: vi.fn().mockResolvedValue(null),
       loadIntentSince: vi.fn().mockResolvedValue([ENTRY_BEFORE_1, ENTRY_BEFORE_2]),
       loadStandingIntent: vi.fn().mockResolvedValue(BLESSED),
       makeDistill: vi.fn((): DistillFn => distillSpy),
@@ -530,6 +552,7 @@ describe('runAudit — Task 2: LLM context reconstruction', () => {
       loadCases: vi.fn().mockResolvedValue([]),
       commitTimeOf: vi.fn().mockResolvedValue(COMMIT_TIME),
       commitSubjects: vi.fn().mockResolvedValue([]),
+    loadState: vi.fn().mockResolvedValue(null),
       loadIntentSince: vi.fn().mockResolvedValue([ENTRY_BEFORE_1, ENTRY_BEFORE_2]),
       makeDistill: vi.fn((): DistillFn => distillSpy),
       loadStandingIntent: vi.fn().mockResolvedValue(null),
@@ -561,6 +584,7 @@ describe('runAudit — Task 2: LLM context reconstruction', () => {
       loadCases: vi.fn().mockResolvedValue([]),
       commitTimeOf: vi.fn().mockResolvedValue(COMMIT_TIME),
       commitSubjects: vi.fn().mockResolvedValue([]),
+    loadState: vi.fn().mockResolvedValue(null),
       loadIntentSince: vi.fn().mockResolvedValue([ENTRY_BEFORE_1]),
       makeDistill: vi.fn((): DistillFn => distillNull),
       loadStandingIntent: vi.fn().mockResolvedValue(null),
@@ -583,6 +607,7 @@ describe('runAudit — Task 2: LLM context reconstruction', () => {
       loadCases: vi.fn().mockResolvedValue([]),
       commitTimeOf: vi.fn().mockResolvedValue(COMMIT_TIME),
       commitSubjects: vi.fn().mockResolvedValue([]),
+    loadState: vi.fn().mockResolvedValue(null),
       loadIntentSince: vi.fn().mockResolvedValue([]),  // no entries
       makeDistill: vi.fn((): DistillFn => distillSpy),
       loadStandingIntent: vi.fn().mockResolvedValue(null),

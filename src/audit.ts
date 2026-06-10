@@ -19,6 +19,7 @@ import { short, formatReport } from './report.js';
 import type { DistillFn } from './distill.js';
 import type { loadStandingIntent as LoadStandingIntentFn } from './blessed.js';
 import type { loadIntentSince as LoadIntentSinceFn, IntentEntry } from './intent.js';
+import type { loadState as LoadStateFn } from './state.js';
 import type { CaseRecord } from './cases.js';
 
 export interface AuditDeps {
@@ -41,6 +42,8 @@ export interface AuditDeps {
   commitTimeOf: typeof CommitTimeOfFn;
   /** Commit subjects for a range — feeds reconstruction alongside intent prompts. */
   commitSubjects: (repoDir: string, baseRef: string, headRef: string) => Promise<string[]>;
+  /** READ-ONLY state access — the intentCursor is the true consumed-intent boundary. */
+  loadState: typeof LoadStateFn;
   /** The worker agent name (used for distillation). */
   workerAgent: AgentName;
   // NOTE: saveState is intentionally ABSENT — audit must never mutate baseline/cursor.
@@ -72,7 +75,7 @@ export async function runAudit(
 ): Promise<AuditResult> {
   const {
     loadConfig, loadCases, verifyDelta, makeAdversary, ui, out, appendHistory, resolveRef,
-    makeDistill, loadStandingIntent, loadIntentSince, commitTimeOf, commitSubjects, workerAgent,
+    makeDistill, loadStandingIntent, loadIntentSince, commitTimeOf, commitSubjects, loadState, workerAgent,
   } = deps;
 
   // 1. Config check
@@ -124,7 +127,7 @@ export async function runAudit(
   } else {
     // Task 2: No case → attempt LLM reconstruction
     const reconstructed = await reconstructContract(repoDir, base, head, cases, {
-      makeDistill, loadStandingIntent, loadIntentSince, commitTimeOf, commitSubjects, workerAgent,
+      makeDistill, loadStandingIntent, loadIntentSince, commitTimeOf, commitSubjects, loadState, workerAgent,
     });
     contract = reconstructed.contract;
     label = reconstructed.label;
@@ -217,6 +220,7 @@ export async function runAudit(
 // ---------------------------------------------------------------------------
 
 interface ReconstructDeps {
+  loadState: typeof LoadStateFn;
   makeDistill: (agent: AgentName) => DistillFn;
   loadStandingIntent: typeof LoadStandingIntentFn;
   loadIntentSince: typeof LoadIntentSinceFn;
@@ -237,7 +241,7 @@ async function reconstructContract(
   cases: CaseRecord[],
   deps: ReconstructDeps,
 ): Promise<ReconstructResult> {
-  const { makeDistill, loadStandingIntent, loadIntentSince, commitTimeOf, commitSubjects, workerAgent } = deps;
+  const { makeDistill, loadStandingIntent, loadIntentSince, commitTimeOf, commitSubjects, loadState, workerAgent } = deps;
 
   // Get the commit time of head
   let commitTime: string;
@@ -248,10 +252,17 @@ async function reconstructContract(
     return { contract: undefined, label: 'audit (commit messages)' };
   }
 
-  // Find prevAt: newest case record whose `at` is strictly older than commitTime
-  // Cases are in file order (chronological); scan to find the most recent at < commitTime.
+  // The true consumed-intent boundary is the watch cursor (state.intentCursor):
+  // prompts captured DURING a verification land before that case's record `at`,
+  // so the case-timestamp heuristic would wrongly exclude them. Cursor first;
+  // fall back to the newest case `at` older than the commit only without state.
   let prevAt: string | null = null;
-  for (const c of cases) {
+  try {
+    prevAt = (await loadState(repoDir))?.intentCursor ?? null;
+  } catch {
+    prevAt = null;
+  }
+  if (prevAt === null) for (const c of cases) {
     // Skip arbitration lines and records without `at`
     const raw = c as Record<string, unknown>;
     if (raw['type'] === 'arbitration') continue;
