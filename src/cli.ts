@@ -559,6 +559,31 @@ export function makeProgram(
         resolveRef,
       };
 
+      // Session-scoped line-queue ask. rl.question() DISCARDS lines that arrive
+      // while no question is pending — piped/scripted stdin delivers all lines at
+      // once, so everything after answer #1 would be silently lost. Queueing the
+      // 'line' events serves both TTY (lines arrive on Enter) and pipes correctly.
+      const sessionRl = createInterface({ input: process.stdin, output: process.stdout });
+      const lineQueue: string[] = [];
+      const lineWaiters: Array<(s: string) => void> = [];
+      let stdinClosed = false;
+      sessionRl.on('line', (l) => {
+        const w = lineWaiters.shift();
+        if (w) w(l);
+        else lineQueue.push(l);
+      });
+      sessionRl.on('close', () => {
+        stdinClosed = true;
+        while (lineWaiters.length > 0) lineWaiters.shift()!(''); // EOF → wind down as Enter
+      });
+      const sessionAsk: AskFn = async (question: string) => {
+        process.stdout.write(question);
+        const buffered = lineQueue.shift();
+        if (buffered !== undefined) return buffered;
+        if (stdinClosed) return '';
+        return new Promise<string>((resolve) => lineWaiters.push(resolve));
+      };
+
       const deps: ReviewDeps = {
         loadState,
         commitsWithCases,
@@ -566,11 +591,15 @@ export function makeProgram(
         runAudit: (dir: string, sha: string) => runAuditImpl(dir, sha, auditDeps),
         showCommit: showCommitSummary,
         createBranch,
-        ask,
+        ask: sessionAsk,
         out: (s: string) => console.log(s),
       };
 
-      await runReviewImpl(repoDir, sinceRef, deps);
+      try {
+        await runReviewImpl(repoDir, sinceRef, deps);
+      } finally {
+        sessionRl.close();
+      }
     });
 
   // ── push ───────────────────────────────────────────────────────────────
