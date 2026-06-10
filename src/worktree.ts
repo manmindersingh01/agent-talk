@@ -14,15 +14,34 @@ function git(repoDir: string, args: string[]) {
   return execa('git', ['-C', repoDir, ...args]);
 }
 
-/** Create a worktree at HEAD, OUTSIDE the repo tree (tmpdir) so it never pollutes the repo's own diff. */
-export async function createWorktree(repoDir: string, label: string): Promise<Worktree> {
+/** Create a worktree at the given ref (default HEAD), OUTSIDE the repo tree (tmpdir) so it never pollutes the repo's own diff. */
+export async function createWorktree(repoDir: string, label: string, ref = 'HEAD'): Promise<Worktree> {
   const safeLabel = label.replace(/[^a-zA-Z0-9_-]/g, '-');
   const id = `${safeLabel}-${randomUUID().slice(0, 8)}`;
   const dir = path.join(os.tmpdir(), 'tribunal-worktrees', id);
   const branch = `tribunal/${id}`;
   await fs.mkdir(path.dirname(dir), { recursive: true });
-  await git(repoDir, ['worktree', 'add', '-b', branch, dir, 'HEAD']);
+  await git(repoDir, ['worktree', 'add', '-b', branch, dir, ref]);
   return { dir, branch };
+}
+
+/**
+ * Capture a diff between two committed refs using `git diff <base>..<head>`.
+ * This reads committed work, not the staging area.
+ */
+export async function captureRangeDiff(repoDir: string, baseRef: string, headRef: string): Promise<Diff> {
+  const { stdout } = await git(repoDir, ['diff', `${baseRef}..${headRef}`]);
+  return { patch: stdout, isEmpty: stdout.trim() === '' };
+}
+
+/**
+ * Return the commit subjects (first lines of commit messages) for the range base..head.
+ * Note: git log outputs newest-first; we reverse to chronological order.
+ */
+export async function commitSubjects(repoDir: string, baseRef: string, headRef: string): Promise<string[]> {
+  const { stdout } = await git(repoDir, ['log', '--format=%s', `${baseRef}..${headRef}`]);
+  const lines = stdout.trim() === '' ? [] : stdout.trim().split('\n').map((s) => s.trim()).filter(Boolean);
+  return lines.reverse();
 }
 
 /** Git is the diff source of truth. Empty diff is detected here and treated as an error by the conductor. Call once per worktree lifecycle — the staging index is not reset between calls. */

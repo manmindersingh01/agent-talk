@@ -1,7 +1,7 @@
 import { compileContract } from './contract.js';
 import { writeVerifyInputs, loadVerdict } from './protocol.js';
 import type { Verdict } from './protocol.js';
-import { createWorktree, captureDiff, removeWorktree } from './worktree.js';
+import { createWorktree, captureDiff, removeWorktree, captureRangeDiff, commitSubjects } from './worktree.js';
 import type { AgentAdapter, Contract, Diff, Instruction } from './types.js';
 
 /** Spec §9: an empty diff is a first-class error (likely a permission/sandbox misconfig), never a PASS. */
@@ -38,6 +38,18 @@ export interface RunOutcome {
   verdict: Verdict;
 }
 
+export interface VerifyDeltaOptions {
+  repoDir: string;
+  baseRef: string;
+  headRef: string;
+  adversary: AgentAdapter;
+  onEvent?: (event: RunEvent) => void;
+}
+
+export type VerifyDeltaOutcome =
+  | { skipped: true; reason: 'empty-delta' }
+  | { skipped: false; contract: Contract; diff: Diff; verdict: Verdict };
+
 /**
  * Summarize a git patch for display purposes.
  * Counts files (lines starting with 'diff --git'), added lines ('+' not '+++'),
@@ -62,13 +74,16 @@ export function summarizeDiff(patch: string): string {
   return `${fileLabel}, +${added} -${removed}`;
 }
 
+/** Fire-and-forget emit; a throwing onEvent must NOT break the flow. */
+function makeEmit(onEvent?: (event: RunEvent) => void) {
+  return (phase: RunPhase, detail?: string) => {
+    try { onEvent?.({ phase, detail }); } catch { /* swallow */ }
+  };
+}
+
 export async function run(opts: RunOptions): Promise<RunOutcome> {
   const { repoDir, instruction, primary, adversary } = opts;
-
-  // Fire-and-forget; a throwing onEvent must NOT break the run.
-  const emit = (phase: RunPhase, detail?: string) => {
-    try { opts.onEvent?.({ phase, detail }); } catch { /* swallow */ }
-  };
+  const emit = makeEmit(opts.onEvent);
 
   const wtA = await createWorktree(repoDir, 'build');
   emit('worktree-build', wtA.dir);
@@ -101,6 +116,56 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
   } finally {
     await removeWorktree(repoDir, wtA).catch((e) =>
       console.error('[tribunal] cleanup failed for build worktree:', e),
+    );
+    emit('cleanup');
+  }
+}
+
+/**
+ * Verify the committed delta between baseRef and headRef using the adversary agent.
+ *
+ * Behavior:
+ * - Diffs committed work (not the staging area) with captureRangeDiff.
+ * - Empty diff (e.g. empty commit) → skipped early; no worktree created; emits 'cleanup'.
+ * - Contract goal = commit subjects joined with '; '; acceptanceCriteria = subjects array
+ *   (placeholder until sub-plan #3's Tier-1 intent compiler — intent will come from the
+ *   running summary, not commit messages).
+ * - Creates a worktree pinned at headRef for the adversary's isolated view.
+ * - Reuses the existing RunEvent phases; no new event types added.
+ */
+export async function verifyDelta(opts: VerifyDeltaOptions): Promise<VerifyDeltaOutcome> {
+  const { repoDir, baseRef, headRef, adversary } = opts;
+  const emit = makeEmit(opts.onEvent);
+
+  const diff = await captureRangeDiff(repoDir, baseRef, headRef);
+  emit('diff-captured', summarizeDiff(diff.patch));
+
+  if (diff.isEmpty) {
+    emit('cleanup');
+    return { skipped: true, reason: 'empty-delta' };
+  }
+
+  // Build contract from commit subjects.
+  // Placeholder: sub-plan #3's Tier-1 compiler replaces this; intent will come from the
+  // running summary, not from commit messages.
+  const subjects = await commitSubjects(repoDir, baseRef, headRef);
+  const goal = subjects.length > 0 ? subjects.join('; ') : 'verify the delta';
+  const acceptanceCriteria = subjects.length > 0 ? subjects : ['verify the delta'];
+  const contract: Contract = { goal, acceptanceCriteria };
+  emit('contract-compiled', contract.goal);
+
+  const wt = await createWorktree(repoDir, 'verify', headRef);
+  emit('worktree-verify', wt.dir);
+  try {
+    await writeVerifyInputs(wt.dir, contract, diff);
+    emit('adversary-verify', adversary.name);
+    await adversary.verify(wt.dir);
+    const verdict = await loadVerdict(wt.dir);
+    emit('verdict', verdict.status);
+    return { skipped: false, contract, diff, verdict };
+  } finally {
+    await removeWorktree(repoDir, wt).catch((e) =>
+      console.error('[tribunal] cleanup failed for verify worktree:', e),
     );
     emit('cleanup');
   }
