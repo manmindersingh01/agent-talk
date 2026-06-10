@@ -4,7 +4,9 @@ import type { AgentAdapter, Instruction } from '../types.js';
 
 /** Injectable so argv construction is unit-testable without spawning a real CLI. */
 export type Spawn = (file: string, args: string[], opts: { cwd: string }) => Promise<unknown>;
-const realSpawn: Spawn = (file, args, opts) => execa(file, args, { cwd: opts.cwd });
+// stdin must be closed: codex exec waits for stdin EOF when stdin is a pipe
+// ("stdin is appended as a <stdin> block"), hanging forever. Verified 2026-06-10.
+const realSpawn: Spawn = (file, args, opts) => execa(file, args, { cwd: opts.cwd, stdin: 'ignore' });
 
 function verifyPrompt(worktreeDir: string): string {
   const p = tribunalPaths(worktreeDir);

@@ -54,7 +54,8 @@ describe('CodexAdapter', () => {
     expect(c.args[0]).toBe('exec');
     expect(c.args).toContain('--sandbox');
     expect(c.args).toContain('workspace-write');
-    expect(c.args).toContain('--ask-for-approval');
-    expect(c.args).toContain('never');
+    expect(c.args).not.toContain('--ask-for-approval');
+    expect(c.args).toContain('--skip-git-repo-check');
+    expect(c.args).toContain('--json');
   });
 });

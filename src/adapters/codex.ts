@@ -3,7 +3,8 @@ import { tribunalPaths } from '../protocol.js';
 import type { AgentAdapter, Instruction } from '../types.js';
 import type { Spawn } from './claude.js';
 
-const realSpawn: Spawn = (file, args, opts) => execa(file, args, { cwd: opts.cwd });
+// stdin must be closed — see the note on realSpawn in claude.ts (codex hangs on open stdin).
+const realSpawn: Spawn = (file, args, opts) => execa(file, args, { cwd: opts.cwd, stdin: 'ignore' });
 
 function verifyPrompt(worktreeDir: string): string {
   const p = tribunalPaths(worktreeDir);
@@ -23,8 +24,10 @@ export class CodexAdapter implements AgentAdapter {
   constructor(private readonly spawn: Spawn = realSpawn) {}
 
   private flags(): string[] {
-    // Spec §11: codex needs sandbox + approval axes set, and skip-git-repo-check for worktrees.
-    return ['--json', '--sandbox', 'workspace-write', '--ask-for-approval', 'never', '--skip-git-repo-check'];
+    // Spec §11: sandbox + non-interactive + skip-git-repo-check for worktrees.
+    // NOTE: --ask-for-approval was removed by codex-cli 0.139.0 (exec mode is
+    // non-interactive by design there), verified 2026-06-10 — so it is omitted.
+    return ['--json', '--sandbox', 'workspace-write', '--skip-git-repo-check'];
   }
 
   async build(instruction: Instruction, worktreeDir: string): Promise<void> {
