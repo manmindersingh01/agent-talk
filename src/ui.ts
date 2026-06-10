@@ -28,6 +28,12 @@ function yellow(s: string, c: boolean) { return ansi('33', s, c); }
  * After line-buffering, every legitimate agent line is JSONL (claude stream-json
  * stdout, codex --json stdout); anything unparseable is cross-stream junk and is dropped.
  */
+/** Collapse internal whitespace (agent messages may embed newlines) and truncate for one display line. */
+function clip(s: string, max = 120): string {
+  const flat = s.replace(/\s+/g, ' ').trim();
+  return flat.length > max ? flat.slice(0, max) : flat;
+}
+
 export function summarizeAgentLine(agent: string, raw: string): string | null {
   // Non-JSON lines are dropped — they are vendor diagnostic noise that escaped stdout.
   let parsed: unknown;
@@ -59,13 +65,13 @@ export function summarizeAgentLine(agent: string, raw: string): string | null {
       if (b['type'] === 'text') {
         const text = String(b['text'] ?? '');
         if (text) {
-          parts.push(text.length > 120 ? text.slice(0, 120) : text);
+          parts.push(clip(text));
         }
       } else if (b['type'] === 'tool_use') {
         const name = String(b['name'] ?? '');
         const input = (b['input'] ?? {}) as Record<string, unknown>;
         const target = String(input['file_path'] ?? input['command'] ?? '');
-        const body = `tool: ${name} ${target}`.slice(0, 120);
+        const body = clip(`tool: ${name} ${target}`);
         parts.push(body);
       }
     }
@@ -89,11 +95,11 @@ export function summarizeAgentLine(agent: string, raw: string): string | null {
     const itype = String(it['type'] ?? '');
     if (itype === 'agent_message') {
       const text = String(it['text'] ?? '');
-      return text.length > 120 ? text.slice(0, 120) : text;
+      return clip(text);
     }
     if (itype === 'command_execution') {
       const cmd = String(it['command'] ?? '');
-      return `ran: ${cmd}`.slice(0, 120);
+      return clip(`ran: ${cmd}`);
     }
     // file_change, patch_apply, or any other item type
     return `edit: ${itype}`;
