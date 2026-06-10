@@ -39,4 +39,54 @@ describe('cli', () => {
     }
     expect(logs.join('\n')).toContain('OBJECTION [real-bug]: missing edge case');
   });
+
+  it('selects the agents from --primary and --adversary', async () => {
+    const calls: RunOptions[] = [];
+    const fakeRun: RunFn = async (opts) => {
+      calls.push(opts);
+      return {
+        contract: { goal: 'x', acceptanceCriteria: ['x'] },
+        diff: { patch: 'p', isEmpty: false },
+        verdict: { status: 'PASS' },
+      };
+    };
+    const program = makeProgram(fakeRun);
+    await program.parseAsync(['node', 'tribunal', 'run', 'do thing', '--repo', '/tmp/repo', '--primary', 'codex', '--adversary', 'claude']);
+    expect(calls[0].primary.name).toBe('codex');
+    expect(calls[0].adversary.name).toBe('claude-code');
+  });
+
+  it('rejects an unknown agent name', async () => {
+    const fakeRun: RunFn = async () => {
+      throw new Error('should not be called');
+    };
+    const program = makeProgram(fakeRun);
+    await expect(
+      program.parseAsync(['node', 'tribunal', 'run', 'do thing', '--primary', 'gemini']),
+    ).rejects.toThrow(/Allowed choices/i);
+  });
+
+  it('warns when primary and adversary are the same vendor but still runs', async () => {
+    const calls: RunOptions[] = [];
+    const fakeRun: RunFn = async (opts) => {
+      calls.push(opts);
+      return {
+        contract: { goal: 'x', acceptanceCriteria: ['x'] },
+        diff: { patch: 'p', isEmpty: false },
+        verdict: { status: 'PASS' },
+      };
+    };
+    const warnings: string[] = [];
+    const spy = vi.spyOn(console, 'warn').mockImplementation((msg: string) => { warnings.push(msg); });
+    try {
+      const program = makeProgram(fakeRun);
+      await program.parseAsync(['node', 'tribunal', 'run', 'do thing', '--repo', '/tmp/repo', '--primary', 'claude', '--adversary', 'claude']);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(calls).toHaveLength(1);
+    expect(calls[0].primary.name).toBe('claude-code');
+    expect(calls[0].adversary.name).toBe('claude-code');
+    expect(warnings.join('\n')).toContain('same vendor');
+  });
 });

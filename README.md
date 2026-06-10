@@ -30,6 +30,15 @@ Expected: the primary (Claude Code) writes code in an isolated worktree, the adv
 reads the contract + diff and writes a verdict, and you see `✅ VERIFIED — ready to review`
 or `⚠️  OBJECTION [...]`.
 
+Swap the roles per run with `--primary` / `--adversary` (choices: `claude`, `codex`):
+
+```bash
+node dist/bin.js run "..." --repo /tmp/demo --primary codex --adversary claude
+```
+
+Same vendor on both sides is allowed but warns: independence is zero (the full
+model-family diversity guard is a later sub-plan).
+
 ## Scope
 
 Skeleton only. NOT YET: SQLite state machine, two-phase blind adversary with conductor-run
