@@ -39,6 +39,8 @@ export interface AuditDeps {
   loadIntentSince: typeof LoadIntentSinceFn;
   /** Return the committer timestamp of a commit as a trimmed ISO 8601 string. */
   commitTimeOf: typeof CommitTimeOfFn;
+  /** Commit subjects for a range — feeds reconstruction alongside intent prompts. */
+  commitSubjects: (repoDir: string, baseRef: string, headRef: string) => Promise<string[]>;
   /** The worker agent name (used for distillation). */
   workerAgent: AgentName;
   // NOTE: saveState is intentionally ABSENT — audit must never mutate baseline/cursor.
@@ -70,7 +72,7 @@ export async function runAudit(
 ): Promise<AuditResult> {
   const {
     loadConfig, loadCases, verifyDelta, makeAdversary, ui, out, appendHistory, resolveRef,
-    makeDistill, loadStandingIntent, loadIntentSince, commitTimeOf, workerAgent,
+    makeDistill, loadStandingIntent, loadIntentSince, commitTimeOf, commitSubjects, workerAgent,
   } = deps;
 
   // 1. Config check
@@ -121,8 +123,8 @@ export async function runAudit(
     label = 're-audit (original intent)';
   } else {
     // Task 2: No case → attempt LLM reconstruction
-    const reconstructed = await reconstructContract(repoDir, head, cases, {
-      makeDistill, loadStandingIntent, loadIntentSince, commitTimeOf, workerAgent,
+    const reconstructed = await reconstructContract(repoDir, base, head, cases, {
+      makeDistill, loadStandingIntent, loadIntentSince, commitTimeOf, commitSubjects, workerAgent,
     });
     contract = reconstructed.contract;
     label = reconstructed.label;
@@ -219,6 +221,7 @@ interface ReconstructDeps {
   loadStandingIntent: typeof LoadStandingIntentFn;
   loadIntentSince: typeof LoadIntentSinceFn;
   commitTimeOf: typeof CommitTimeOfFn;
+  commitSubjects: (repoDir: string, baseRef: string, headRef: string) => Promise<string[]>;
   workerAgent: AgentName;
 }
 
@@ -229,11 +232,12 @@ interface ReconstructResult {
 
 async function reconstructContract(
   repoDir: string,
+  base: string,
   head: string,
   cases: CaseRecord[],
   deps: ReconstructDeps,
 ): Promise<ReconstructResult> {
-  const { makeDistill, loadStandingIntent, loadIntentSince, commitTimeOf, workerAgent } = deps;
+  const { makeDistill, loadStandingIntent, loadIntentSince, commitTimeOf, commitSubjects, workerAgent } = deps;
 
   // Get the commit time of head
   let commitTime: string;
@@ -273,11 +277,15 @@ async function reconstructContract(
   const windowEntries = allEntries.filter((e) => e.at <= commitTime);
   const windowPrompts = windowEntries.map((e) => e.prompt);
 
-  // Build combined prompts list (intent prompts are enough for unit test;
-  // commit subjects will be added in the future via worktree.commitSubjects if needed)
-  // For now: prompts = windowPrompts (subjects appended as 'commit: <subject>' are
-  // handled by the real distiller call path — the test only checks windowPrompts).
-  const prompts = windowPrompts;
+  // Combined reconstruction context: the user's prompts from the commit's time
+  // window PLUS the range's commit subjects (labeled so the distiller can weigh them).
+  let subjects: string[] = [];
+  try {
+    subjects = await commitSubjects(repoDir, base, head);
+  } catch {
+    // range unreadable — proceed with prompts only
+  }
+  const prompts = [...windowPrompts, ...subjects.map((sub) => `commit: ${sub}`)];
 
   if (prompts.length === 0) {
     return { contract: undefined, label: 'audit (commit messages)' };
@@ -300,7 +308,7 @@ async function reconstructContract(
   }
 
   if (tier1 !== null) {
-    const label = `audit (reconstructed intent — ${windowEntries.length} prompt(s), 0 commit(s))`;
+    const label = `audit (reconstructed intent — ${windowEntries.length} prompt(s), ${subjects.length} commit(s))`;
     return { contract: tier1, label };
   }
 

@@ -20,7 +20,7 @@ import {
   loadConfig,
 } from './config.js';
 import { ensureAgentInstructions, ensurePromptHook } from './onboard.js';
-import { trackedFiles, changedFiles, fileAtRef, resolveRef, showCommitSummary, createBranch, commitTimeOf, dirtyPaths, commitPaths } from './worktree.js';
+import { trackedFiles, changedFiles, fileAtRef, resolveRef, showCommitSummary, createBranch, commitTimeOf, commitSubjects, dirtyPaths, commitPaths } from './worktree.js';
 import { matchSpecFiles, DEFAULT_SPEC_PATTERNS } from './specmatch.js';
 import { saveBlessedFile, loadStandingIntent, saveBlessed } from './blessed.js';
 import { loadState, saveState, currentHead } from './state.js';
@@ -587,6 +587,7 @@ export function makeProgram(
         loadStandingIntent,
         loadIntentSince,
         commitTimeOf,
+        commitSubjects,
         workerAgent,
       };
 
@@ -628,6 +629,7 @@ export function makeProgram(
         loadStandingIntent,
         loadIntentSince,
         commitTimeOf,
+        commitSubjects,
         workerAgent: reviewWorkerAgent,
       };
 
