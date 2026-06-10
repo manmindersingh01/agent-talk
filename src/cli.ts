@@ -2,6 +2,7 @@ import { Command, Option } from 'commander';
 import { createInterface } from 'node:readline/promises';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
+import { execa } from 'execa';
 import { run as defaultRun } from './conductor.js';
 import type { RunOptions, RunOutcome } from './conductor.js';
 import { ClaudeAdapter, DEFAULT_AGENT_TIMEOUT_MS } from './adapters/claude.js';
@@ -41,6 +42,8 @@ import { runReview } from './review.js';
 import type { ReviewDeps } from './review.js';
 import { runPush, realPushGit } from './push.js';
 import type { PushDeps } from './push.js';
+import { runShip } from './ship.js';
+import type { ShipDeps } from './ship.js';
 
 export type RunFn = (opts: RunOptions) => Promise<RunOutcome>;
 export type StartWatchFn = typeof startWatch;
@@ -48,6 +51,7 @@ export type LaunchChatFn = (repoDir: string, tribunalBin: string, deps: ChatDeps
 export type RunAuditFn = typeof runAudit;
 export type RunReviewFn = typeof runReview;
 export type RunPushFn = typeof runPush;
+export type RunShipFn = typeof runShip;
 
 /**
  * Injectable stdin reader for the capture-intent hook command.
@@ -174,6 +178,7 @@ export function makeProgram(
   runAuditImpl: RunAuditFn = runAudit,
   runReviewImpl: RunReviewFn = runReview,
   runPushImpl: RunPushFn = runPush,
+  runShipImpl: RunShipFn = runShip,
 ): Command {
   const program = new Command();
   program
@@ -700,6 +705,58 @@ export function makeProgram(
       );
 
       if (!pushed) {
+        process.exitCode = 1;
+      }
+    });
+
+  // ── ship ───────────────────────────────────────────────────────────────
+
+  program
+    .command('ship')
+    .description('Gate then hand off to the worker agent for interactive publish (push / PR)')
+    .option('--repo <dir>', 'target repo directory', process.cwd())
+    .option('--remote <r>', 'git remote name', 'origin')
+    .option('--branch <b>', 'branch to ship (default: current branch)')
+    .option('--dry-run', 'print the publish brief without spawning the agent', false)
+    .action(async (options: { repo: string; remote: string; branch?: string; dryRun: boolean }) => {
+      const repoDir = options.repo;
+
+      const deps: ShipDeps = {
+        loadConfig,
+        loadState,
+        loadCases,
+        git: {
+          ...realPushGit,
+          async remoteUrl(dir: string, remote: string): Promise<string | null> {
+            try {
+              const { stdout } = await execa('git', ['-C', dir, 'remote', 'get-url', remote]);
+              return stdout.trim() || null;
+            } catch {
+              return null;
+            }
+          },
+        },
+        hasGh: async (): Promise<boolean> => {
+          try {
+            await execa('gh', ['--version']);
+            return true;
+          } catch {
+            return false;
+          }
+        },
+        spawnInteractive: async (file: string, args: string[], cwd: string): Promise<unknown> => {
+          return execa(file, args, { cwd, stdio: 'inherit' });
+        },
+        out: (s: string) => console.log(s),
+      };
+
+      const shipped = await runShipImpl(
+        repoDir,
+        { remote: options.remote, branch: options.branch ?? null, dryRun: options.dryRun },
+        deps,
+      );
+
+      if (!shipped) {
         process.exitCode = 1;
       }
     });

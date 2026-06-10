@@ -97,6 +97,85 @@ export const realPushGit: PushDeps['git'] = {
   },
 };
 
+// ─── ShipGateResult ────────────────────────────────────────────────────────
+
+export interface ShipGateResult {
+  ok: boolean;
+  noUpstream: boolean;
+  unpushed: string[];
+  violations: Array<{ sha: string; label: string; badge: string }>;
+}
+
+// ─── checkShipGate ─────────────────────────────────────────────────────────
+
+/**
+ * Run the gate checks (remote existence, rev-list, coverage) and return a
+ * structured result.  No output, no side effects — purely a predicate.
+ * Returns null when the remote doesn't exist (caller handles the help block).
+ */
+export async function checkShipGate(
+  repoDir: string,
+  remote: string,
+  branch: string,
+  deps: Pick<PushDeps, 'loadState' | 'loadCases' | 'git'>,
+): Promise<ShipGateResult | null> {
+  const { loadState, loadCases, git } = deps;
+
+  // Remote existence
+  const exists = await git.remoteExists(repoDir, remote);
+  if (!exists) return null;
+
+  // Unpushed commits
+  const { shas, noUpstream } = await git.unpushed(repoDir, remote, branch);
+
+  if (shas.length === 0) {
+    return { ok: true, noUpstream, unpushed: [], violations: [] };
+  }
+
+  // Gate — determine coverage for each sha
+  const [state, allCases] = await Promise.all([loadState(repoDir), loadCases(repoDir)]);
+  const baselineRef = state?.baselineRef ?? null;
+  const caseMap = latestCaseByHead(allCases);
+
+  const isCovered = async (sha: string): Promise<boolean> => {
+    if (baselineRef !== null) {
+      const ancestor = await git.isAncestorOf(repoDir, sha, baselineRef);
+      if (ancestor) return true;
+    }
+    const rec = caseMap.get(sha);
+    if (rec?.verdict === 'PASS') return true;
+    if (rec?.verdict === 'OBJECTION' && rec.arbitration) return true;
+    return false;
+  };
+
+  // Compute coverage sequentially to avoid spawning hundreds of git processes
+  // on a first push of a large repo.
+  const violations: ShipGateResult['violations'] = [];
+  for (const sha of shas) {
+    const covered = await isCovered(sha);
+    if (!covered) {
+      const label = await git.shortSubject(repoDir, sha);
+      const rec = caseMap.get(sha);
+      let badge: string;
+      if (rec?.verdict === 'OBJECTION' && !rec.arbitration) {
+        badge = '⚠ unarbitrated objection';
+      } else if (rec?.error) {
+        badge = '✖ error';
+      } else {
+        badge = '— never verified';
+      }
+      violations.push({ sha, label, badge });
+    }
+  }
+
+  return {
+    ok: violations.length === 0,
+    noUpstream,
+    unpushed: shas,
+    violations,
+  };
+}
+
 // ─── runPush ───────────────────────────────────────────────────────────────
 
 /**
@@ -110,90 +189,45 @@ export async function runPush(
   opts: { remote: string; branch: string | null; force: boolean },
   deps: PushDeps,
 ): Promise<boolean> {
-  const { loadState, loadCases, git, out } = deps;
+  const { git, out } = deps;
   const { remote, force } = opts;
 
   // Step 1: resolve branch
   const branch = opts.branch ?? (await git.currentBranch(repoDir));
 
-  // Step 2: check remote exists
-  const exists = await git.remoteExists(repoDir, remote);
-  if (!exists) {
+  // Step 2+3+4: run the gate
+  const gate = await checkShipGate(repoDir, remote, branch, deps);
+
+  if (gate === null) {
+    // Remote doesn't exist
     out(`no remote '${remote}' — connect one first:`);
     out(`  git remote add ${remote} <url>`);
     out(`  (or: gh repo create — gh handles GitHub auth)`);
     return false;
   }
 
-  // Step 3: get unpushed commits
-  const { shas, noUpstream } = await git.unpushed(repoDir, remote, branch);
-
-  if (noUpstream) {
-    out(`no upstream ${remote}/${branch} yet — gating all ${shas.length} local commit(s)`);
+  if (gate.noUpstream) {
+    out(`no upstream ${remote}/${branch} yet — gating all ${gate.unpushed.length} local commit(s)`);
   }
 
-  if (shas.length === 0) {
+  if (gate.unpushed.length === 0) {
     out('nothing to push — up to date');
     return true;
   }
 
-  // Step 4: gate — determine coverage for each sha
-  const [state, allCases] = await Promise.all([loadState(repoDir), loadCases(repoDir)]);
-  const baselineRef = state?.baselineRef ?? null;
-  const caseMap = latestCaseByHead(allCases);
-
-  const isCovered = async (sha: string): Promise<boolean> => {
-    // Covered by baseline ancestry
-    if (baselineRef !== null) {
-      const ancestor = await git.isAncestorOf(repoDir, sha, baselineRef);
-      if (ancestor) return true;
-    }
-    // Covered by a PASS verdict
-    const rec = caseMap.get(sha);
-    if (rec?.verdict === 'PASS') return true;
-    // Covered by an arbitrated OBJECTION (human ruled — any ruling counts)
-    if (rec?.verdict === 'OBJECTION' && rec.arbitration) return true;
-    return false;
-  };
-
-  // Compute coverage sequentially to avoid spawning hundreds of git processes
-  // on a first push of a large repo.
-  const violations: string[] = [];
-  for (const sha of shas) {
-    const covered = await isCovered(sha);
-    if (!covered) violations.push(sha);
-  }
-
-  if (violations.length > 0) {
-    // Fetch short subjects for violation display (sequentially for same reason)
-    const subjects: string[] = [];
-    for (const sha of violations) {
-      subjects.push(await git.shortSubject(repoDir, sha));
-    }
-
-    out(`✖ ${violations.length} unverified commit(s) blocking push:`);
-    for (let i = 0; i < violations.length; i++) {
-      const sha = violations[i]!;
-      const subject = subjects[i]!;
-      const rec = caseMap.get(sha);
-      let badge: string;
-      if (rec?.verdict === 'OBJECTION' && !rec.arbitration) {
-        badge = '⚠ unarbitrated objection';
-      } else if (rec?.error) {
-        badge = '✖ error';
-      } else {
-        badge = '— never verified';
-      }
-      out(`  ${subject}  ${badge}`);
+  if (gate.violations.length > 0) {
+    out(`✖ ${gate.violations.length} unverified commit(s) blocking push:`);
+    for (const { label, badge } of gate.violations) {
+      out(`  ${label}  ${badge}`);
     }
     out(`verify them (commit while \`tribunal watch\` runs), re-audit, arbitrate in \`tribunal review\` — or push anyway with --force`);
 
     if (!force) return false;
 
-    out(`⚠ pushing despite ${violations.length} unverified commit(s) (--force)`);
+    out(`⚠ pushing despite ${gate.violations.length} unverified commit(s) (--force)`);
   }
 
-  // Step 6: push
+  // Push
   await git.push(repoDir, remote, branch);
   out(`✔ pushed ${branch} to ${remote}`);
   return true;
