@@ -20,7 +20,7 @@ import { verifyDelta } from './conductor.js';
 import { appendHistoryLine } from './history.js';
 import { startWatch } from './watch.js';
 import type { WatchDeps } from './watch.js';
-import { launchChat, makeRealChatDeps } from './chat.js';
+import { launchChat, makeRealChatDeps, shq } from './chat.js';
 import type { ChatDeps } from './chat.js';
 
 export type RunFn = (opts: RunOptions) => Promise<RunOutcome>;
@@ -205,7 +205,9 @@ export function makeProgram(
       const repoDir = options.repo;
       // tribunalBin: derive from the currently-running process so this works for
       // both `node dist/bin.js` (production) and `tsx src/bin.ts` (dev).
-      const tribunalBin = `${process.execPath} ${process.argv[1]}`;
+      // Each word is shell-quoted individually — launchChat embeds the string
+      // verbatim in a tmux command that a shell will parse.
+      const tribunalBin = `${shq(process.execPath)} ${shq(process.argv[1] ?? '')}`;
       await launchChatImpl(repoDir, tribunalBin, makeRealChatDeps());
     });
 

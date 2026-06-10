@@ -27,8 +27,9 @@ export const WORKER_CLI: Record<AgentName, string> = {
  * Shell-quotes a string so it can be safely embedded inside a tmux command
  * string that tmux will pass to the shell.  Single-quote the whole value and
  * escape any embedded single-quotes with the classic 'foo'\''bar' trick.
+ * Exported so callers can pre-quote multi-word commands word by word.
  */
-function shq(s: string): string {
+export function shq(s: string): string {
   return "'" + s.replaceAll("'", "'\\''") + "'";
 }
 
@@ -57,10 +58,11 @@ export async function launchChat(
 
   const workerCmd = WORKER_CLI[config.worker];
 
-  // Shell-quoted versions for tmux command strings (tmux passes these to sh -c)
+  // tribunalBin is a SHELL-READY command string — the caller quotes each word
+  // (e.g. shq(node) + ' ' + shq(bin.js)). Quoting it again here would collapse a
+  // two-word command like `node /path/bin.js` into one bogus shell word.
   const quotedRepoDir = shq(repoDir);
-  const quotedBin = shq(tribunalBin);
-  const watchCmd = `${quotedBin} watch --repo ${quotedRepoDir}`;
+  const watchCmd = `${tribunalBin} watch --repo ${quotedRepoDir}`;
 
   // 2. Fallback path — no tmux, OR already inside tmux.
   //    Inside-tmux case: `tmux new-session` from within a session attaches to a

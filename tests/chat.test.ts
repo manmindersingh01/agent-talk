@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { launchChat, WORKER_CLI, type ChatDeps } from '../src/chat.js';
+import { launchChat, shq, WORKER_CLI, type ChatDeps } from '../src/chat.js';
 import type { Config } from '../src/config.js';
 
 // ---------------------------------------------------------------------------
@@ -115,17 +115,26 @@ describe('launchChat', () => {
     expect(argv).toContain(`'/tmp/my repo/it'\\''s tricky'`);
   });
 
-  it('shell-quotes tribunalBin with spaces in watch command', async () => {
+  it('embeds the pre-quoted tribunalBin verbatim (never re-quotes a multi-word command)', async () => {
     const spawnCalls: string[][] = [];
-    const binWithSpace = 'node /home/user name/dist/bin.js';
+    // Contract: the CALLER quotes each word (cli.ts uses shq per word). A two-word
+    // command must survive as two shell words — re-quoting the whole string would
+    // produce a bogus single word like 'node /path/bin.js' (command not found).
+    const preQuotedBin = `'/usr/local/bin/node' '/home/user name/dist/bin.js'`;
     const { deps } = makeDeps({
       spawnTmux: async (args: string[]) => { spawnCalls.push(args); },
     });
-    await launchChat(REPO_DIR, binWithSpace, deps);
+    await launchChat(REPO_DIR, preQuotedBin, deps);
 
     const argv = spawnCalls[0]!.join(' ');
-    // tribunalBin should be shell-quoted
-    expect(argv).toContain(`'node /home/user name/dist/bin.js'`);
+    expect(argv).toContain(`${preQuotedBin} watch --repo`);
+    // Regression: the old behavior wrapped the whole bin in one more quote layer
+    expect(argv).not.toContain(`''/usr/local/bin/node'`);
+  });
+
+  it('shq quotes a single word with embedded single-quotes correctly', () => {
+    expect(shq("it's")).toBe(`'it'\\''s'`);
+    expect(shq('/plain/path')).toBe(`'/plain/path'`);
   });
 
   it('insideTmux: does NOT call spawnTmux with new-session, prints fallback commands', async () => {

@@ -154,6 +154,13 @@ export async function startWatch(repoDir: string, deps: WatchDeps): Promise<Watc
         elapsedMs,
       });
     }
+  }, {
+    // Surface poll failures (repo gone, git broken) and any throw that escapes the
+    // handler (e.g. saveState/appendHistory after a verdict) — never spin silently.
+    onError: (err) => {
+      const message = err instanceof Error ? err.message : String(err);
+      out(`✖ watch error: ${message}`);
+    },
   });
 
   return watcher;
