@@ -36,10 +36,10 @@ export async function watchCommits(
       onError(err);
     } finally {
       inFlight = false;
-      // If a new HEAD arrived while we were running, fire for it now.
+      // If a new HEAD arrived while we were running, fire for it now — unless stopped.
       const next = pendingHead;
       pendingHead = null;
-      if (next !== null && next !== lastSeen) {
+      if (!stopped && next !== null && next !== lastSeen) {
         void dispatch(next);
       }
     }
@@ -65,6 +65,9 @@ export async function watchCommits(
       scheduleNext();
       return;
     }
+
+    // stop() may have been called while we awaited currentHead — never fire after stop.
+    if (stopped) return;
 
     if (head !== lastSeen) {
       if (inFlight) {

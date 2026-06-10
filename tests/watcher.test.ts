@@ -150,6 +150,36 @@ describe('watchCommits', () => {
   });
 
   // -------------------------------------------------------------------------
+  // Test 4b: stop() during an in-flight invocation suppresses the pending
+  // collapsed dispatch — nothing fires after stop, even queued work
+  // -------------------------------------------------------------------------
+  it('does not fire the pending collapsed commit when stopped mid-flight', async () => {
+    const { promise: gate, resolve: openGate } = deferred<void>();
+    const calls: string[] = [];
+
+    const watcher = await watchCommits(
+      repoDir,
+      async (sha) => {
+        calls.push(sha);
+        if (calls.length === 1) await gate;
+      },
+      { intervalMs: 50 },
+    );
+
+    await commit(repoDir, 'commit A');
+    await until(() => calls.length === 1); // A's callback is in flight
+
+    await commit(repoDir, 'commit B');
+    await sleep(150); // let a poll observe B → pendingHead set
+
+    watcher.stop();
+    openGate(undefined); // A's callback finishes AFTER stop
+
+    await sleep(200);
+    expect(calls).toHaveLength(1); // B never fired
+  });
+
+  // -------------------------------------------------------------------------
   // Test 5: onCommit rejection routes to onError; polling continues
   // -------------------------------------------------------------------------
   it('routes onCommit rejection to onError and keeps polling for later commits', async () => {
