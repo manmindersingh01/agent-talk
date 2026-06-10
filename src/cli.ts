@@ -178,14 +178,18 @@ export function makeProgram(
 
       const watcher = await startWatchImpl(repoDir, deps);
 
+      // The watcher's poll timer is unref'd and a pending promise does NOT hold
+      // node's event loop open — only live handles do. This ref'd interval is
+      // what actually keeps the daemon alive until Ctrl-C.
+      const keepAlive = setInterval(() => { /* heartbeat */ }, 60_000);
+
       // Clean exit on Ctrl-C
       process.once('SIGINT', () => {
         watcher.stop();
+        clearInterval(keepAlive);
         process.exit(0);
       });
 
-      // Keep the process alive; the poll timer is unref'd so this is the only
-      // thing holding the event loop open.
       await new Promise<never>(() => { /* never resolves */ });
     });
 
