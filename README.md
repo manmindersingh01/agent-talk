@@ -43,6 +43,7 @@ Progress lines stream live as the run proceeds. Example transcript:
   [claude] tool: Edit hello.js
   [claude] done (14s, $0.0031)
 [15s] ▸ diff captured (1 file, +8 -0)
+[15s] ▸ intent    : user-prompts (1 prompts)
 [15s] ▸ verify worktree ready
 [15s] ▸ codex verifying (blind to the chat, sees only contract + diff)…
   [codex] I have reviewed the diff against the contract acceptance criteria.
@@ -95,6 +96,25 @@ tribunal watch                # terminal 2 — verifies each commit
 │                             │ [6s] ▸ commit 8b1d7 detect │
 └─────────────────────────────┴─────────────────────────────┘
 ```
+
+### How Tribunal knows what you asked for
+
+`tribunal init` registers a Claude Code `UserPromptSubmit` hook that records each of YOUR prompts to `.tribunal/intent.jsonl` (lifecycle step 1: "you ask → we store the intent"). The worker's reasoning/messages are never stored — that's required for verifier independence.
+
+When a commit is verified, the contract = your prompts since the last verified checkpoint. Commit messages are only a labeled FALLBACK (no hook, codex worker, empty log) — so the worker can't grade its own homework.
+
+`tribunal init` also writes a marked block into the repo's CLAUDE.md and AGENTS.md teaching the worker to commit each reviewable unit with an intent-describing message — no need to ask manually.
+
+### Autonomy modes
+
+| Mode | Behavior |
+|------|----------|
+| `approval` (default) | On each commit the watch pane asks once — Enter accepts the drafted intent, typing replaces it, `s` skips the gate; 60s timeout proceeds best-guess and stamps the case `[unconfirmed]`. |
+| `auto` | Verifies unattended. |
+
+Both modes: objections always surface, baseline never advances past objected work.
+
+Set via `tribunal init --mode auto` or the prompt.
 
 Behavior:
 - Empty deltas auto-advance (no-op commits skip verification)
