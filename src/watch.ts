@@ -10,6 +10,8 @@ import type { AgentName } from './config.js';
 import type { AgentAdapter, Contract } from './types.js';
 import type { Ui } from './ui.js';
 import type { loadIntentSince as LoadIntentSinceFn } from './intent.js';
+import type { DistillFn } from './distill.js';
+import type { loadBlessed as LoadBlessedFn } from './blessed.js';
 
 /** Timeout for the approval-mode prompt before proceeding unconfirmed. */
 export const APPROVAL_TIMEOUT_MS = 60_000;
@@ -31,6 +33,10 @@ export interface WatchDeps {
   loadIntentSince: typeof LoadIntentSinceFn;
   /** Ask the user a question with a timeout; resolves null on timeout. */
   askWithTimeout: (question: string, timeoutMs: number) => Promise<string | null>;
+  /** Factory: given an agent name, return a DistillFn. Called once per watch session after config loads. */
+  makeDistill: (agent: AgentName) => DistillFn;
+  /** Load the blessed standing intent (null if absent). */
+  loadBlessed: typeof LoadBlessedFn;
 }
 
 /**
@@ -52,24 +58,30 @@ function formatReport(opts: {
   evidence: string;
   elapsedMs: number;
   intentLine: string;
+  openLine?: string;
 }): string {
   const secs = (opts.elapsedMs / 1000).toFixed(1);
-  return [
+  const lines = [
     '── tribunal report ──────────────────────',
     `verdict   : ${opts.verdict}`,
     `goal      : ${opts.goal}`,
     `diff      : ${opts.diffStats}`,
     `evidence  : ${opts.evidence}`,
     `intent    : ${opts.intentLine}`,
-    `elapsed   : ${secs}s`,
-    '─────────────────────────────────────────',
-  ].join('\n');
+  ];
+  if (opts.openLine) {
+    lines.push(`open      : ${opts.openLine}`);
+  }
+  lines.push(`elapsed   : ${secs}s`);
+  lines.push('─────────────────────────────────────────');
+  return lines.join('\n');
 }
 
 export async function startWatch(repoDir: string, deps: WatchDeps): Promise<Watcher> {
   const {
     loadConfig, loadState, saveState, currentHead, watchCommits, verifyDelta,
     makeAdversary, ui, out, appendHistory, loadIntentSince, askWithTimeout,
+    makeDistill, loadBlessed,
   } = deps;
 
   // 1. Config check
@@ -86,6 +98,10 @@ export async function startWatch(repoDir: string, deps: WatchDeps): Promise<Watc
     await saveState(repoDir, state);
   }
 
+  // Build distiller once using worker's CLI (distiller input is only user-authored text,
+  // so vendor choice cannot leak worker reasoning to the verifier).
+  const distill = makeDistill(config.worker);
+
   out(`watching ${repoDir} — observer=${config.observer}, baseline=${short(state.baselineRef)}`);
 
   // 3. Start watching commits
@@ -101,15 +117,25 @@ export async function startWatch(repoDir: string, deps: WatchDeps): Promise<Watc
     let contract: Contract | null;
     let intentSource: string;
     let promptCount: number;
+    let tier1 = false;
+    let unresolvedCount = 0;
 
     if (entries.length > 0) {
-      const goal = joinGoal(entries.map((e) => e.prompt));
-      contract = {
-        goal,
-        acceptanceCriteria: entries.map((e) => e.prompt),
-      };
-      intentSource = 'user-prompts';
       promptCount = entries.length;
+      const prompts = entries.map((e) => e.prompt);
+      const blessed = await loadBlessed(repoDir);
+      const tier1Contract = await distill(repoDir, { blessed, prompts });
+      if (tier1Contract !== null) {
+        contract = tier1Contract;
+        intentSource = 'user-prompts (distilled)';
+        tier1 = true;
+        unresolvedCount = tier1Contract.unresolved?.length ?? 0;
+      } else {
+        // Graceful fallback: raw-join
+        const goal = joinGoal(prompts);
+        contract = { goal, acceptanceCriteria: prompts };
+        intentSource = 'user-prompts (raw fallback)';
+      }
     } else {
       contract = null; // verifyDelta will fall back to commit subjects
       intentSource = 'commit-messages (fallback)';
@@ -119,8 +145,29 @@ export async function startWatch(repoDir: string, deps: WatchDeps): Promise<Watc
     // --- Step 3: Approval gate (only in approval mode) ---
     let intentConfirmed = true;
     if (config.mode === 'approval') {
-      const goalDisplay = contract ? contract.goal : '(commit messages)';
-      const question = `verify ${short(base)}..${short(head)} against: "${goalDisplay}"\n  Enter=accept · type the correct intent · s=skip this gate > `;
+      let question: string;
+      if (contract) {
+        const lines: string[] = [
+          `verify ${short(base)}..${short(head)} against:`,
+          `  goal: ${contract.goal}`,
+          `  criteria:`,
+        ];
+        (contract.acceptanceCriteria ?? []).forEach((c, i) => {
+          lines.push(`    ${i + 1}. ${c}`);
+        });
+        const assumptions = contract.assumptions ?? [];
+        if (assumptions.length > 0) {
+          lines.push(`  assumptions: ${assumptions.join('; ')}`);
+        }
+        const unresolved = contract.unresolved ?? [];
+        if (unresolved.length > 0) {
+          lines.push(`  unresolved: ${unresolved.join('; ')}`);
+        }
+        lines.push(`  Enter=accept · type the correct intent · s=skip this gate > `);
+        question = lines.join('\n');
+      } else {
+        question = `verify ${short(base)}..${short(head)} against: "(commit messages)"\n  Enter=accept · type the correct intent · s=skip this gate > `;
+      }
       const answer = await askWithTimeout(question, APPROVAL_TIMEOUT_MS);
 
       if (answer === null) {
@@ -209,6 +256,11 @@ export async function startWatch(repoDir: string, deps: WatchDeps): Promise<Watc
     const { contract: resolvedContract, diff, verdict } = outcome;
     const diffStats = summarizeDiff(diff.patch);
 
+    // Build open (unresolved) line for report — use the drafted contract's unresolved items
+    // (the verifier's resolved contract may not carry them back; these are surfaced for the human).
+    const draftedUnresolved = contract?.unresolved ?? [];
+    const openLine = draftedUnresolved.length > 0 ? draftedUnresolved.join('; ') : undefined;
+
     if (verdict.status === 'PASS') {
       out(
         formatReport({
@@ -218,6 +270,7 @@ export async function startWatch(repoDir: string, deps: WatchDeps): Promise<Watc
           evidence: '—',
           elapsedMs,
           intentLine,
+          openLine,
         }),
       );
 
@@ -244,6 +297,8 @@ export async function startWatch(repoDir: string, deps: WatchDeps): Promise<Watc
         intentSource,
         promptCount,
         intentConfirmed,
+        tier1,
+        unresolvedCount,
       });
     } else {
       const objection = verdict.objection;
@@ -255,6 +310,7 @@ export async function startWatch(repoDir: string, deps: WatchDeps): Promise<Watc
           evidence: objection.evidence,
           elapsedMs,
           intentLine,
+          openLine,
         }),
       );
       out(`▸ baseline stays at ${short(base)} — objection must be resolved`);
@@ -270,6 +326,8 @@ export async function startWatch(repoDir: string, deps: WatchDeps): Promise<Watc
         intentSource,
         promptCount,
         intentConfirmed,
+        tier1,
+        unresolvedCount,
       });
     }
   }, {

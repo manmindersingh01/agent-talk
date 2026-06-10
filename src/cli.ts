@@ -29,7 +29,8 @@ import { launchChat, makeRealChatDeps, shq } from './chat.js';
 import type { ChatDeps } from './chat.js';
 import { appendIntent, loadIntentSince } from './intent.js';
 import { APPROVAL_TIMEOUT_MS } from './watch.js';
-import { saveBlessed } from './blessed.js';
+import { saveBlessed, loadBlessed } from './blessed.js';
+import { makeDistiller } from './distill.js';
 
 export type RunFn = (opts: RunOptions) => Promise<RunOutcome>;
 export type StartWatchFn = typeof startWatch;
@@ -279,6 +280,10 @@ export function makeProgram(
         appendHistory: appendHistoryLine,
         loadIntentSince,
         askWithTimeout: makeDefaultAskWithTimeout(),
+        // Distiller input is only user-authored text — vendor choice cannot leak worker
+        // reasoning to the verifier. Worker's CLI is guaranteed installed.
+        makeDistill: (agent) => makeDistiller(agent),
+        loadBlessed,
       };
 
       const watcher = await startWatchImpl(repoDir, deps);

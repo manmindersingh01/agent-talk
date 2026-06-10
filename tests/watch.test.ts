@@ -8,6 +8,8 @@ import type { Watcher } from '../src/watcher.js';
 import type { Ui } from '../src/ui.js';
 import type { AgentAdapter } from '../src/types.js';
 import type { IntentEntry } from '../src/intent.js';
+import type { DistillFn, DistillInput } from '../src/distill.js';
+import type { AgentName } from '../src/config.js';
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -67,6 +69,10 @@ function makeDeps(overrides: Partial<WatchDeps> = {}): {
     verify: vi.fn(),
   };
 
+  // Default fake makeDistill: returns a DistillFn that returns null (raw fallback)
+  const fakeDistillNull: DistillFn = vi.fn().mockResolvedValue(null);
+  const fakeMakeDistill = vi.fn((_agent: AgentName): DistillFn => fakeDistillNull);
+
   const deps: WatchDeps = {
     loadConfig: async (_repoDir: string) => FAKE_CONFIG,
     loadState: async (_repoDir: string) => ({ baselineRef: BASE_SHA }),
@@ -80,6 +86,8 @@ function makeDeps(overrides: Partial<WatchDeps> = {}): {
     appendHistory: async (_repoDir: string, record: unknown) => { historyRecords.push(record); },
     loadIntentSince: vi.fn().mockResolvedValue([]),
     askWithTimeout: vi.fn().mockResolvedValue(''),
+    makeDistill: fakeMakeDistill,
+    loadBlessed: vi.fn().mockResolvedValue(null),
     ...overrides,
   };
 
@@ -337,7 +345,8 @@ describe('startWatch — intent capture + approval gate', () => {
 
     // history contains intentSource + promptCount + intentConfirmed
     const rec = historyRecords[0] as Record<string, unknown>;
-    expect(rec['intentSource']).toBe('user-prompts');
+    // Default makeDistill returns null → raw fallback label
+    expect(rec['intentSource']).toMatch(/user-prompts/);
     expect(rec['promptCount']).toBe(2);
     expect(rec['intentConfirmed']).toBe(true);
   });
@@ -567,5 +576,210 @@ describe('startWatch — intent capture + approval gate', () => {
     await invokeHandler(HEAD_SHA);
 
     expect(loadIntentSince).toHaveBeenCalledWith('/repo', null);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Task 4: distiller + blessed intent wiring
+// ---------------------------------------------------------------------------
+
+describe('startWatch — distiller + blessed intent (Task 4)', () => {
+  const ENTRY_A: IntentEntry = { at: '2026-06-10T10:00:00.000Z', prompt: 'add authentication' };
+  const ENTRY_B: IntentEntry = { at: '2026-06-10T10:05:00.000Z', prompt: 'add password reset' };
+
+  const TIER1_CONTRACT_WITH_UNRESOLVED = {
+    goal: 'add auth with password reset',
+    acceptanceCriteria: ['login works', 'password reset works'],
+    assumptions: ['JWT tokens used'],
+    unresolved: ['Which email provider?', 'Token expiry time?'],
+  };
+
+  const TIER1_CONTRACT_NO_UNRESOLVED = {
+    goal: 'add auth feature',
+    acceptanceCriteria: ['login works'],
+    assumptions: ['JWT tokens used'],
+    unresolved: [],
+  };
+
+  // Test 1: distilled path — tier1 contract flows to verifyDelta; report has correct label; history tier1+unresolvedCount
+  it('distilled path: verifyDelta receives tier1 contract; report contains "user-prompts (distilled)"; history tier1=true unresolvedCount=2', async () => {
+    const tier1Distill: DistillFn = vi.fn().mockResolvedValue(TIER1_CONTRACT_WITH_UNRESOLVED);
+    const fakeMakeDistill = vi.fn((_agent: AgentName): DistillFn => tier1Distill);
+    const verifyDelta = vi.fn().mockResolvedValue(PASS_OUTCOME);
+    const historyRecords: unknown[] = [];
+
+    const { deps, invokeHandler, outLines } = makeDeps({
+      loadConfig: async () => FAKE_CONFIG_AUTO,
+      loadIntentSince: vi.fn().mockResolvedValue([ENTRY_A, ENTRY_B]),
+      verifyDelta,
+      makeDistill: fakeMakeDistill,
+      loadBlessed: vi.fn().mockResolvedValue(null),
+      appendHistory: async (_repoDir, record) => { historyRecords.push(record); },
+    });
+
+    await startWatch('/repo', deps);
+    await invokeHandler(HEAD_SHA);
+
+    // verifyDelta receives the tier1 contract exactly
+    const callOpts = (verifyDelta as ReturnType<typeof vi.fn>).mock.calls[0][0];
+    expect(callOpts.contract).toEqual(TIER1_CONTRACT_WITH_UNRESOLVED);
+
+    // report contains distilled label
+    const report = outLines.join('\n');
+    expect(report).toContain('user-prompts (distilled)');
+
+    // report contains open unresolved line
+    expect(report).toMatch(/open\s*:.*Which email provider\?/);
+
+    // history fields
+    expect(historyRecords).toHaveLength(1);
+    const rec = historyRecords[0] as Record<string, unknown>;
+    expect(rec['intentSource']).toBe('user-prompts (distilled)');
+    expect(rec['tier1']).toBe(true);
+    expect(rec['unresolvedCount']).toBe(2);
+  });
+
+  // Test 2: distill returns null → raw-join contract; report has "user-prompts (raw fallback)"; history tier1=false
+  it('distill null: raw-join contract passed to verifyDelta; report "user-prompts (raw fallback)"; history tier1=false', async () => {
+    const nullDistill: DistillFn = vi.fn().mockResolvedValue(null);
+    const fakeMakeDistill = vi.fn((_agent: AgentName): DistillFn => nullDistill);
+    const verifyDelta = vi.fn().mockResolvedValue(PASS_OUTCOME);
+    const historyRecords: unknown[] = [];
+
+    const { deps, invokeHandler, outLines } = makeDeps({
+      loadConfig: async () => FAKE_CONFIG_AUTO,
+      loadIntentSince: vi.fn().mockResolvedValue([ENTRY_A, ENTRY_B]),
+      verifyDelta,
+      makeDistill: fakeMakeDistill,
+      loadBlessed: vi.fn().mockResolvedValue(null),
+      appendHistory: async (_repoDir, record) => { historyRecords.push(record); },
+    });
+
+    await startWatch('/repo', deps);
+    await invokeHandler(HEAD_SHA);
+
+    // verifyDelta gets a raw-join contract (goal is joined prompts)
+    const callOpts = (verifyDelta as ReturnType<typeof vi.fn>).mock.calls[0][0];
+    expect(callOpts.contract).toBeDefined();
+    expect(callOpts.contract.goal).toContain('add authentication');
+    expect(callOpts.contract.goal).toContain('add password reset');
+    expect(callOpts.contract.acceptanceCriteria).toContain('add authentication');
+
+    const report = outLines.join('\n');
+    expect(report).toContain('user-prompts (raw fallback)');
+
+    const rec = historyRecords[0] as Record<string, unknown>;
+    expect(rec['intentSource']).toBe('user-prompts (raw fallback)');
+    expect(rec['tier1']).toBe(false);
+    expect(rec['unresolvedCount']).toBe(0);
+  });
+
+  // Test 3: blessed content flows into DistillInput
+  it('blessed content flows into distill input: DistillInput receives {blessed, prompts}', async () => {
+    let capturedInput: DistillInput | undefined;
+    const spyDistill: DistillFn = vi.fn().mockImplementation(async (_repoDir: string, input: DistillInput) => {
+      capturedInput = input;
+      return TIER1_CONTRACT_NO_UNRESOLVED;
+    });
+    const fakeMakeDistill = vi.fn((_agent: AgentName): DistillFn => spyDistill);
+    const verifyDelta = vi.fn().mockResolvedValue(PASS_OUTCOME);
+
+    const { deps, invokeHandler } = makeDeps({
+      loadConfig: async () => FAKE_CONFIG_AUTO,
+      loadIntentSince: vi.fn().mockResolvedValue([ENTRY_A, ENTRY_B]),
+      verifyDelta,
+      makeDistill: fakeMakeDistill,
+      loadBlessed: vi.fn().mockResolvedValue('SPEC'),
+    });
+
+    await startWatch('/repo', deps);
+    await invokeHandler(HEAD_SHA);
+
+    expect(capturedInput).toBeDefined();
+    expect(capturedInput!.blessed).toBe('SPEC');
+    expect(capturedInput!.prompts).toEqual([ENTRY_A.prompt, ENTRY_B.prompt]);
+  });
+
+  // Test 4: no entries → distill NEVER called; commit-message fallback label
+  it('no entries: distill never called; commit-messages (fallback) label in report; history tier1=false unresolvedCount=0', async () => {
+    const tier1Distill: DistillFn = vi.fn().mockResolvedValue(TIER1_CONTRACT_NO_UNRESOLVED);
+    const fakeMakeDistill = vi.fn((_agent: AgentName): DistillFn => tier1Distill);
+    const verifyDelta = vi.fn().mockResolvedValue(PASS_OUTCOME);
+    const historyRecords: unknown[] = [];
+
+    const { deps, invokeHandler, outLines } = makeDeps({
+      loadConfig: async () => FAKE_CONFIG_AUTO,
+      loadIntentSince: vi.fn().mockResolvedValue([]),
+      verifyDelta,
+      makeDistill: fakeMakeDistill,
+      loadBlessed: vi.fn().mockResolvedValue('some spec'),
+      appendHistory: async (_repoDir, record) => { historyRecords.push(record); },
+    });
+
+    await startWatch('/repo', deps);
+    await invokeHandler(HEAD_SHA);
+
+    // distill NEVER called (blessed alone does not trigger distillation)
+    expect(tier1Distill).not.toHaveBeenCalled();
+
+    const report = outLines.join('\n');
+    expect(report).toMatch(/commit-messages.*fallback/i);
+
+    const rec = historyRecords[0] as Record<string, unknown>;
+    expect(rec['tier1']).toBe(false);
+    expect(rec['unresolvedCount']).toBe(0);
+  });
+
+  // Test 5: approval mode — question string contains 'criteria:' and unresolved line
+  it('approval mode: question string contains "criteria:" and unresolved line; existing accept/override/skip/timeout semantics intact', async () => {
+    const tier1Distill: DistillFn = vi.fn().mockResolvedValue(TIER1_CONTRACT_WITH_UNRESOLVED);
+    const fakeMakeDistill = vi.fn((_agent: AgentName): DistillFn => tier1Distill);
+    const verifyDelta = vi.fn().mockResolvedValue(PASS_OUTCOME);
+    const askWithTimeout = vi.fn().mockResolvedValue('');
+
+    const { deps, invokeHandler } = makeDeps({
+      loadConfig: async () => FAKE_CONFIG,
+      loadIntentSince: vi.fn().mockResolvedValue([ENTRY_A, ENTRY_B]),
+      verifyDelta,
+      makeDistill: fakeMakeDistill,
+      loadBlessed: vi.fn().mockResolvedValue(null),
+      askWithTimeout,
+    });
+
+    await startWatch('/repo', deps);
+    await invokeHandler(HEAD_SHA);
+
+    expect(askWithTimeout).toHaveBeenCalledOnce();
+    const question: string = (askWithTimeout as ReturnType<typeof vi.fn>).mock.calls[0][0];
+
+    // Compact draft render contains required structural elements
+    expect(question).toContain('goal:');
+    expect(question).toContain('criteria:');
+    expect(question).toContain('unresolved:');
+    expect(question).toContain('Which email provider?');
+
+    // Accept '' semantics: verifyDelta still called
+    expect(verifyDelta).toHaveBeenCalledOnce();
+  });
+
+  // Test 6: makeDistill receives config.worker
+  it('makeDistill is called with config.worker (claude)', async () => {
+    const fakeMakeDistill = vi.fn((_agent: AgentName): DistillFn => vi.fn().mockResolvedValue(null));
+    const verifyDelta = vi.fn().mockResolvedValue(PASS_OUTCOME);
+
+    const { deps, invokeHandler } = makeDeps({
+      // FAKE_CONFIG has worker: 'claude'
+      loadConfig: async () => FAKE_CONFIG,
+      loadIntentSince: vi.fn().mockResolvedValue([ENTRY_A]),
+      verifyDelta,
+      makeDistill: fakeMakeDistill,
+      loadBlessed: vi.fn().mockResolvedValue(null),
+      askWithTimeout: vi.fn().mockResolvedValue(''),
+    });
+
+    await startWatch('/repo', deps);
+    await invokeHandler(HEAD_SHA);
+
+    expect(fakeMakeDistill).toHaveBeenCalledWith('claude');
   });
 });
