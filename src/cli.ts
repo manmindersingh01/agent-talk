@@ -341,10 +341,10 @@ export function makeProgram(
         // Distiller input is only user-authored text — vendor choice cannot leak worker
         // reasoning to the verifier. Worker's CLI is guaranteed installed.
         makeDistill: (agent) => makeDistiller(agent),
-        loadBlessed,
+        loadStandingIntent,
         changedFiles,
         fileAtRef,
-        saveBlessed,
+        saveBlessedFile,
       };
 
       const watcher = await startWatchImpl(repoDir, deps);

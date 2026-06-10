@@ -11,8 +11,9 @@ import type { AgentAdapter, Contract } from './types.js';
 import type { Ui } from './ui.js';
 import type { loadIntentSince as LoadIntentSinceFn } from './intent.js';
 import type { DistillFn } from './distill.js';
-import type { loadBlessed as LoadBlessedFn, saveBlessed as SaveBlessedFn } from './blessed.js';
+import type { saveBlessedFile as SaveBlessedFileFn, loadStandingIntent as LoadStandingIntentFn } from './blessed.js';
 import type { changedFiles as ChangedFilesFn, fileAtRef as FileAtRefFn } from './worktree.js';
+import { matchSpecFiles, isSpecFile, looksDocLike } from './specmatch.js';
 
 /** Timeout for the approval-mode prompt before proceeding unconfirmed. */
 export const APPROVAL_TIMEOUT_MS = 60_000;
@@ -36,14 +37,14 @@ export interface WatchDeps {
   askWithTimeout: (question: string, timeoutMs: number) => Promise<string | null>;
   /** Factory: given an agent name, return a DistillFn. Called once per watch session after config loads. */
   makeDistill: (agent: AgentName) => DistillFn;
-  /** Load the blessed standing intent (null if absent). */
-  loadBlessed: typeof LoadBlessedFn;
+  /** Load the combined standing intent (legacy + all per-file blessed). */
+  loadStandingIntent: typeof LoadStandingIntentFn;
   /** Return list of files changed between two refs (git diff --name-only). */
   changedFiles: typeof ChangedFilesFn;
   /** Return file content at a given ref, or null if absent. */
   fileAtRef: typeof FileAtRefFn;
-  /** Save content as blessed standing intent. */
-  saveBlessed: typeof SaveBlessedFn;
+  /** Save content as a per-file blessed standing intent. */
+  saveBlessedFile: typeof SaveBlessedFileFn;
 }
 
 /**
@@ -88,7 +89,7 @@ export async function startWatch(repoDir: string, deps: WatchDeps): Promise<Watc
   const {
     loadConfig, loadState, saveState, currentHead, watchCommits, verifyDelta,
     makeAdversary, ui, out, appendHistory, loadIntentSince, askWithTimeout,
-    makeDistill, loadBlessed, changedFiles, fileAtRef, saveBlessed,
+    makeDistill, loadStandingIntent, changedFiles, fileAtRef, saveBlessedFile,
   } = deps;
 
   // 1. Config check
@@ -123,11 +124,21 @@ export async function startWatch(repoDir: string, deps: WatchDeps): Promise<Watc
     // --- Step 1b: Detect spec change for this gate ---
     // Errors are non-fatal: skip spec lifecycle for this gate only.
     let specChanged = false;
+    let specFiles: string[] = [];
+    let changed: string[] = [];
     try {
-      // TODO(task4): full multi-file handling
-      specChanged = (await changedFiles(repoDir, base, head)).includes(config.specPatterns[0] ?? 'spec.md');
+      changed = await changedFiles(repoDir, base, head);
+      specFiles = matchSpecFiles(config.specPatterns, changed);
+      specChanged = specFiles.length > 0;
     } catch {
       out('⚠ could not list changed files — spec lifecycle skipped this gate');
+    }
+
+    // Stray heuristic: doc-like files changed outside configured spec patterns.
+    // Computed alongside spec detection — NOT inside the bless guardrail.
+    const stray = changed.filter((f) => !isSpecFile(config.specPatterns, f) && looksDocLike(f));
+    if (stray.length > 0) {
+      out(`▸ doc-like file(s) changed outside spec locations — not tracked: ${stray.join(', ')}`);
     }
 
     // --- Step 2: Draft contract from intent entries ---
@@ -140,10 +151,10 @@ export async function startWatch(repoDir: string, deps: WatchDeps): Promise<Watc
     if (entries.length > 0) {
       promptCount = entries.length;
       const prompts = entries.map((e) => e.prompt);
-      // A broken blessed file must degrade the gate, never abort it.
+      // A broken blessed store must degrade the gate, never abort it.
       let blessed: string | null = null;
       try {
-        blessed = await loadBlessed(repoDir);
+        blessed = await loadStandingIntent(repoDir);
       } catch {
         out('⚠ could not read blessed intent — distilling without it');
       }
@@ -187,8 +198,7 @@ export async function startWatch(repoDir: string, deps: WatchDeps): Promise<Watc
           lines.push(`  unresolved: ${unresolved.join('; ')}`);
         }
         if (specChanged) {
-          // TODO(task4): full multi-file handling
-          lines.push(`  note: this commit updates ${config.specPatterns[0] ?? 'spec.md'} — it will be blessed on PASS`);
+          lines.push(`  note: this commit updates spec file(s): ${specFiles.join(', ')} — blessed on PASS`);
         }
         lines.push(`  Enter=accept · type the correct intent · s=skip this gate > `);
         question = lines.join('\n');
@@ -197,8 +207,7 @@ export async function startWatch(repoDir: string, deps: WatchDeps): Promise<Watc
         if (specChanged) {
           // Fallback contract is not user-authored — the guardrail will refuse to
           // bless. Tell the truth, and how to fix it, at the decision point.
-          // TODO(task4): full multi-file handling
-          noContractLines.push(`  note: this commit updates ${config.specPatterns[0] ?? 'spec.md'} — it will NOT be blessed (no captured user intent); type the intent to bless it`);
+          noContractLines.push(`  note: this commit updates spec file(s): ${specFiles.join(', ')} — it will NOT be blessed (no captured user intent); type the intent to bless it`);
         }
         noContractLines.push(`  Enter=accept · type the correct intent · s=skip this gate > `);
         question = noContractLines.join('\n');
@@ -225,6 +234,7 @@ export async function startWatch(repoDir: string, deps: WatchDeps): Promise<Watc
           intentConfirmed: false,
           specChanged,
           specBlessed: false,
+          specFiles,
         });
         return;
       } else {
@@ -273,6 +283,7 @@ export async function startWatch(repoDir: string, deps: WatchDeps): Promise<Watc
         intentConfirmed,
         specChanged,
         specBlessed: false,
+        specFiles,
       });
       return; // handler must not rethrow — watcher keeps running
     }
@@ -337,28 +348,30 @@ export async function startWatch(repoDir: string, deps: WatchDeps): Promise<Watc
       await saveState(repoDir, state);
       out(`▸ baseline advanced to ${short(head)}`);
 
-      // Spec lifecycle: bless the new spec on PASS iff user-authored intent confirmed it.
+      // Spec lifecycle: bless each changed spec file on PASS iff user-authored intent confirmed it.
       let specBlessed = false;
       if (specChanged && userAuthoredIntent) {
-        try {
-          // TODO(task4): full multi-file handling
-          const specPathShim = config.specPatterns[0] ?? 'spec.md';
-          const content = await fileAtRef(repoDir, head, specPathShim);
-          if (content !== null && content.trim() !== '') {
-            await saveBlessed(repoDir, content, specPathShim);
-            specBlessed = true;
-            out(`▸ ${specPathShim} updated and blessed as standing intent`);
-          } else {
-            out(`▸ ${specPathShim} changed but absent/empty at HEAD — not blessed`);
+        const blessed: string[] = [];
+        for (const f of specFiles) {
+          try {
+            const content = await fileAtRef(repoDir, head, f);
+            if (content !== null && content.trim() !== '') {
+              await saveBlessedFile(repoDir, f, content, f);
+              blessed.push(f);
+            } else {
+              out(`▸ ${f} changed but absent/empty at HEAD — not blessed`);
+            }
+          } catch {
+            out(`⚠ failed to bless ${f} — gate outcome unaffected`);
           }
-        } catch {
-          // TODO(task4): full multi-file handling
-          out(`⚠ failed to bless ${config.specPatterns[0] ?? 'spec.md'} — gate outcome unaffected`);
+        }
+        if (blessed.length > 0) {
+          specBlessed = true;
+          out(`▸ blessed standing intent: ${blessed.join(', ')}`);
         }
       } else if (specChanged) {
         // Spec changed but no user-authored intent to anchor the bless — flag it.
-        // TODO(task4): full multi-file handling
-        out(`⚠ ${config.specPatterns[0] ?? 'spec.md'} changed but NOT blessed — no captured user intent to verify it against`);
+        out(`⚠ spec file(s) changed but NOT blessed — no captured user intent to verify it against: ${specFiles.join(', ')}`);
       }
 
       await appendHistory(repoDir, {
@@ -375,6 +388,7 @@ export async function startWatch(repoDir: string, deps: WatchDeps): Promise<Watc
         unresolvedCount,
         specChanged,
         specBlessed,
+        specFiles,
       });
     } else {
       const objection = verdict.objection;
@@ -391,8 +405,7 @@ export async function startWatch(repoDir: string, deps: WatchDeps): Promise<Watc
       );
       out(`▸ baseline stays at ${short(base)} — objection must be resolved`);
       if (specChanged) {
-        // TODO(task4): full multi-file handling
-        out(`▸ ${config.specPatterns[0] ?? 'spec.md'} changed but unblessed (objection)`);
+        out(`▸ spec file(s) changed but unblessed (objection): ${specFiles.join(', ')}`);
       }
       await appendHistory(repoDir, {
         at: new Date().toISOString(),
@@ -410,6 +423,7 @@ export async function startWatch(repoDir: string, deps: WatchDeps): Promise<Watc
         unresolvedCount,
         specChanged,
         specBlessed: false,
+        specFiles,
       });
     }
   }, {
