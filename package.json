@@ -1,7 +1,7 @@
 {
   "name": "tribunal",
   "version": "0.0.1",
-  "description": "Local cross-vendor adversarial verification gate for AI coding agents",
+  "description": "Local, cross-vendor adversarial verification gate for AI coding agents \u2014 a rival vendor verifies every commit against your captured intent before you trust it",
   "type": "module",
   "bin": {
     "tribunal": "dist/bin.js"
@@ -27,5 +27,24 @@
     "tsx": "^4.19.2",
     "typescript": "^5.6.3",
     "vitest": "^2.1.5"
-  }
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/manmindersingh01/agent-talk.git"
+  },
+  "keywords": [
+    "ai-agents",
+    "code-verification",
+    "claude",
+    "codex",
+    "adversarial-review",
+    "llm",
+    "developer-tools",
+    "git"
+  ],
+  "author": "Manminder Singh",
+  "bugs": {
+    "url": "https://github.com/manmindersingh01/agent-talk/issues"
+  },
+  "homepage": "https://github.com/manmindersingh01/agent-talk#readme"
 }

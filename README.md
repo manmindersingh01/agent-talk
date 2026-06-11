@@ -1,278 +1,196 @@
-# Tribunal (walking skeleton)
+<div align="center">
 
-Local cross-vendor adversarial verification gate. This is sub-plan #1: the end-to-end happy path.
+# ⚖️ Tribunal
 
-## Install (dev)
+**A local, cross-vendor adversarial verification gate for AI coding agents.**
+
+*You talk. Your agent builds. A rival vendor's agent verifies every commit against what you actually asked for — before you trust it.*
+
+[![CI](https://github.com/manmindersingh01/agent-talk/actions/workflows/ci.yml/badge.svg)](https://github.com/manmindersingh01/agent-talk/actions/workflows/ci.yml)
+![Node](https://img.shields.io/badge/node-%E2%89%A520-brightgreen)
+![Tests](https://img.shields.io/badge/tests-524%20passing-brightgreen)
+![Status](https://img.shields.io/badge/status-advisory%20v1-blue)
+
+</div>
+
+---
+
+## Why
+
+AI coding agents generate code faster than anyone can review it. Every existing reviewer — Copilot, CodeRabbit, Bugbot — shares a structural flaw: **the verifier and the generator come from the same pipeline**, so they share the same blind spots. And every one of them emits *advice*, leaving you as the bottleneck.
+
+Tribunal takes a different position:
+
+> **The agent that wrote the code never defines what "correct" means.**
+> Correctness comes only from *your* words — captured automatically as you chat — and is judged by an agent from a **different vendor** that never sees how the worker reasoned.
+
+- 🔁 **Cross-vendor by construction** — Claude builds, Codex judges (or vice versa). A platform owner will never promote a rival as the gating adversary. We do.
+- 📝 **Contracts from *your* intent** — every prompt you type is captured by a hook and distilled into a testable contract. Commit messages are never trusted as the yardstick.
+- 🔒 **Blind verification** — the adversary receives only `{contract, diff}` in a clean git worktree. The worker's reasoning is discarded by design.
+- 🚪 **A gate, not a comment thread** — `tribunal push` refuses to ship unverified work. Every verdict, objection, and human ruling is recorded as a durable case file.
+
+## See it work
+
+A real session — the worker implemented input validation, and the rival vendor caught a spec gap the prompt left open:
+
+```
+▸ commit c8bc4ef detected — verifying delta 783520e..c8bc4ef
+[12s] ▸ diff captured (2 files, +58 -3)
+[12s] ▸ codex verifying (blind to the chat, sees only contract + diff)…
+  [codex] I'll verify the patch strictly against the contract…
+── tribunal report ──────────────────────
+verdict   : OBJECTION [spec-gap]
+goal      : Add input validation to POST /todos so invalid titles are rejected with 400.
+evidence  : server.test.js does not cover POST with unparseable JSON, and does not
+            verify rejected POSTs do not mutate the todo store.
+intent    : user-prompts (distilled) (1 prompts)
+open      : Should a whitespace-only title be treated as empty and rejected?
+─────────────────────────────────────────
+▸ baseline stays at 783520e — objection must be resolved
+```
+
+One clarifying prompt later, the worker fixed it, the accumulated delta passed, and the checkpoint advanced. Nothing shipped until then.
+
+## Quickstart
+
+```bash
+# install (requires Node ≥ 20, plus the claude and codex CLIs, authenticated)
+git clone https://github.com/manmindersingh01/agent-talk.git && cd agent-talk
+npm install && npm run build && npm link
+
+# set up any git repo (2 minutes, one time)
+cd ~/your-project
+tribunal init          # pick worker + observer + autonomy mode; everything else is automatic
+
+# work exactly as you always do
+claude                 # terminal 1 — chat with your agent
+tribunal watch         # terminal 2 — every commit gets verified live
+```
+
+That's the whole behavioral change: **none**. Your prompts are captured by a hook, the worker self-commits per unit of work (taught via `CLAUDE.md`), and verdicts stream into the watch pane.
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `tribunal init` | One-time setup: agent profiles, autonomy mode, prompt-capture hook, commit discipline, spec discovery & blessing |
+| `tribunal watch` | The gate daemon — verifies every commit's delta against your captured intent |
+| `tribunal log` | Every commit with its verdict badge (✅ ⚠ ✖ —, `*` = human-arbitrated) |
+| `tribunal review` | Interactive catch-up: per-commit reports; diff, re-audit, **arbitrate objections**, branch, quit |
+| `tribunal audit <sha\|a..b>` | Re-run the observer on any commit — replays the original contract, or LLM-reconstructs context for never-gated commits |
+| `tribunal push` | Deterministic gated push — refuses unverified commits (`--force` to override, loudly) |
+| `tribunal ship` | Agent-driven publish: gate first, then your worker gets a publish brief, asks you about ambiguity, pushes / opens PRs |
+| `tribunal run "<task>"` | One-shot mode: one agent builds in an isolated worktree, the other verifies |
+| `tribunal approve <file>` | Manually bless a spec as standing intent (rarely needed — see below) |
+
+## How it works
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor You
+    participant W as Worker (Claude)
+    participant T as Tribunal
+    participant O as Observer (Codex)
+
+    You->>W: "add rate limiting to the API"
+    Note over T: hook captures your prompt<br/>as intent (worker can't touch it)
+    W->>W: builds, self-commits
+    T->>T: detects commit · distills your prompts<br/>into a Tier-1 contract
+    T->>O: clean worktree + {contract, diff} only
+    Note over O: never sees the chat or<br/>the worker's reasoning
+    O->>T: verdict.json (PASS / OBJECTION + evidence)
+    alt PASS
+        T->>You: ✅ report · checkpoint advances · spec blessed
+    else OBJECTION
+        T->>You: ⚠ evidence + open questions · checkpoint holds
+        You->>W: one clarifying prompt
+        W->>W: fixes, commits → re-verified as accumulated delta
+    end
+```
+
+### The trust model
+
+| Artifact | Who authors it | Becomes authoritative when |
+|---|---|---|
+| **Intent** | You (prompts, captured by hook) | Immediately — the worker cannot influence it |
+| **Contract** | LLM distiller (input: only your words + blessed specs) | Drafted per gate; confirmed by you in approval mode |
+| **`spec.md`** | The worker (it maintains a living spec) | **Only after the gate verifies the spec change against your words** — never by the worker's say-so |
+| **Verdict** | The rival-vendor observer | Read only from a schema-validated file on disk — model stdout is never parsed for decisions |
+| **Objection ruling** | You (`tribunal review` → arbitrate) | Recorded permanently — the corpus ground truth |
+
+### The checkpoint model
+
+Every PASS advances a baseline — like a save point. Each gate verifies only the delta since the last verified point, so cost stays bounded as the project grows. Objections hold the baseline; unverified work accumulates into the next gate until it's resolved.
+
+### Autonomy dial
+
+| Mode | Behavior |
+|---|---|
+| `approval` *(default)* | One question per commit in the watch pane — Enter accepts the drafted contract, typing corrects it, `s` skips. 60s timeout proceeds, honestly stamped `[unconfirmed]` |
+| `auto` | Fully unattended. Objections always surface; the baseline never advances past objected work — in both modes |
+
+## Architecture
+
+```mermaid
+flowchart TB
+    subgraph YOU["Your workflow (unchanged)"]
+        CHAT["claude — interactive chat"]
+        HOOK["UserPromptSubmit hook"]
+    end
+
+    subgraph TRIBUNAL["Tribunal (local, dependency-light)"]
+        WATCH["watch daemon<br/>commit detection · serialization"]
+        DISTILL["Tier-1 distiller<br/>prompts + blessed specs → contract"]
+        COND["conductor<br/>verifyDelta · fail-safe cleanup"]
+        GATE["ship/push gate<br/>baseline ∨ PASS ∨ arbitrated"]
+        STORE[("on-disk state<br/>intent.jsonl · history.jsonl<br/>state.json · blessed/")]
+    end
+
+    subgraph AGENTS["Vendor CLIs (thin adapters, injectable spawn)"]
+        CLAUDE["Claude Code<br/>worker"]
+        CODEX["Codex<br/>observer"]
+    end
+
+    SUBSTRATE["git substrate — worktree-per-verification · diff is the source of truth"]
+
+    CHAT -- "your prompts" --> HOOK --> STORE
+    CHAT -- "self-commits<br/>(CLAUDE.md discipline)" --> WATCH
+    WATCH --> DISTILL --> COND
+    COND -- "{contract, diff} only" --> CODEX
+    CODEX -- "verdict.json (on disk)" --> COND
+    COND --> STORE
+    STORE --> GATE -- "verified work only" --> GH["GitHub / remote"]
+    DISTILL -.-> CLAUDE
+    COND --- SUBSTRATE
+```
+
+Key design decisions (full details in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)):
+
+- **Git is the diff source of truth** — never parsed from agent output. Empty diffs are first-class errors, never silent passes.
+- **Artifact-on-disk protocol** — verdicts and contracts cross process boundaries as schema-validated files. Universal across vendors; immune to CLI JSON quirks.
+- **Read-only by construction** — `audit`, `review`, and `push` structurally *cannot* mutate verification state: their dependency interfaces have no writers.
+- **Everything injectable** — adapters take an injectable `spawn`; commands take injectable deps. 524 tests run without a single real agent call.
+- **Honest degradation** — distiller down? Raw-prompt fallback, labeled. Blessed spec unreadable? Gate proceeds, labeled. The report always says what the verdict was judged against.
+
+## The case file (your audit trail)
+
+Every verification appends a record to `.tribunal/history.jsonl`: the full contract, verdict, evidence, intent provenance, spec changes, elapsed time — and on objections, **your ruling** (real-bug / spec-gap / noise / contract-ambiguity). This durable record of cross-vendor disagreements with human ground truth is the long-term moat.
+
+## Project status
+
+Early, advisory-only v1 — validated end-to-end with real agents building a real backend (the spec-gap objection above is from that run). Honest scope:
+
+- ✅ Watch gate · intent capture · Tier-1 distillation · spec lifecycle · review/arbitration · audit with context reconstruction · gated push/ship
+- 🔜 Two-phase blind adversary (the observer authors tests *before* seeing the diff), INFRA-vs-OBJECTION taxonomy, SQLite state machine, selective risk-triggered gating
+- 🔬 The thesis is falsifiable: a pre-registered 4-arm eval will measure whether cross-vendor verification beats same-vendor clean-context review by ≥ 5pp. If it doesn't, the cross-vendor framing dies and the single-vendor gate ships instead.
+
+## Development
 
 ```bash
 npm install
+npm test            # 524 tests, no API tokens needed (FakeAdapter)
 npm run build
-npm link  # or: node dist/bin.js to get the `tribunal` command on PATH
 ```
 
-## Unit tests (no API tokens)
-
-```bash
-npm test
-```
-
-## Manual smoke test (real CLIs — needs `claude` and `codex` installed + auth)
-
-```bash
-# 1. A throwaway target repo with one commit
-mkdir /tmp/demo && cd /tmp/demo && git init -q && echo "# demo" > README.md && git add -A && git commit -qm init
-
-# 2. Run the gate from the tribunal project dir
-cd /path/to/tribunal
-node dist/bin.js run "add a hello() function in hello.js that returns the string hi" --repo /tmp/demo
-```
-
-Expected: the primary (Claude Code) writes code in an isolated worktree, the adversary (Codex)
-reads the contract + diff and writes a verdict, and you see `✅ VERIFIED — ready to review`
-or `⚠️  OBJECTION [...]`.
-
-### What you'll see
-
-Progress lines stream live as the run proceeds. Example transcript:
-
-```
-[0s] ▸ build worktree ready
-[0s] ▸ claude-code implementing…
-  [claude] session started
-  [claude] I will now implement the requested feature by creating the file.
-  [claude] tool: Edit hello.js
-  [claude] done (14s, $0.0031)
-[15s] ▸ diff captured (1 file, +8 -0)
-[15s] ▸ intent    : user-prompts (1 prompts)
-[15s] ▸ verify worktree ready
-[15s] ▸ codex verifying (blind to the chat, sees only contract + diff)…
-  [codex] I have reviewed the diff against the contract acceptance criteria.
-  [codex] done (512 output tokens)
-[22s] ▸ verdict: PASS
-[22s] ▸ worktrees cleaned
-✅ VERIFIED — ready to review
-```
-
-Swap the roles per run with `--primary` / `--adversary` (choices: `claude`, `codex`):
-
-```bash
-node dist/bin.js run "..." --repo /tmp/demo --primary codex --adversary claude
-```
-
-Same vendor on both sides is allowed but warns: independence is zero (the full
-model-family diversity guard is a later sub-plan).
-
-## Watch mode — verify every commit while you chat
-
-Chat in real Claude Code (or Codex) exactly as normal; `tribunal watch` runs alongside and has the OTHER vendor verify every commit's delta against the last verified checkpoint. No rebuilt chat UI.
-
-### Setup + run
-
-```bash
-# one-time, in your repo
-tribunal init                 # pick worker + observer (or --worker claude --observer codex)
-                              # init offers to auto-commit its onboarding files (hook, CLAUDE.md block)
-                              # so they don't pollute the first gate: --commit-onboarding / --no-commit-onboarding
-
-# option A: one command (needs tmux: brew install tmux)
-tribunal chat                 # left pane: your worker chat | right pane: the watch feed
-
-# option B: two terminals
-claude                        # terminal 1 — chat as usual
-tribunal watch                # terminal 2 — verifies each commit
-```
-
-### Split-pane sketch
-
-```
-┌─────────────────────────────┬─────────────────────────────┐
-│  Your Worker Chat           │  Tribunal Watch Feed        │
-│                             │                             │
-│  You: build a todo app      │ [0s] ▸ commit 2a5f3 detect │
-│  > claude writes code…      │ [2s] ▸ codex verifying…    │
-│  > file: app.js created     │ [5s] ▸ verdict: PASS ✅    │
-│                             │ [5s] ▸ report:             │
-│  You: add dark mode         │       - renders correctly   │
-│  > claude updating…         │       - no console errors   │
-│                             │ [5s] ▸ baseline advanced   │
-│                             │ [6s] ▸ commit 8b1d7 detect │
-└─────────────────────────────┴─────────────────────────────┘
-```
-
-### How Tribunal knows what you asked for
-
-`tribunal init` registers a Claude Code `UserPromptSubmit` hook that records each of YOUR prompts to `.tribunal/intent.jsonl` (lifecycle step 1: "you ask → we store the intent"). The worker's reasoning/messages are never stored — that's required for verifier independence.
-
-When a commit is verified, the contract = your prompts since the last verified checkpoint. Commit messages are only a labeled FALLBACK (no hook, codex worker, empty log) — so the worker can't grade its own homework.
-
-`tribunal init` also writes a marked block into the repo's CLAUDE.md and AGENTS.md teaching the worker to commit each reviewable unit with an intent-describing message — no need to ask manually.
-
-#### The contract is distilled, not raw
-
-Before each gate, a Tier-1 compiler (one cheap headless call to your worker's CLI) distills your prompt window into `{goal, acceptance criteria, assumptions, unresolved questions}` — chatter dropped, later corrections supersede earlier asks, genuine ambiguities surfaced as open questions (shown in approval mode and in the report's `open :` line). If distillation fails, Tribunal falls back to your raw prompts, labeled `raw fallback`.
-
-#### The spec is a living document — blessed by the gate, not by the worker
-
-The worker maintains spec files — the CLAUDE.md block written by `tribunal init` instructs it to create and update specs in the same commit whenever direction changes. Specs can live anywhere: `tribunal init` ships glob patterns (default: `spec.md`, `specs/**/*.md`, `docs/**/specs/**/*.md`, `docs/**/plans/**/*.md`), customizable with `--spec-patterns 'a/**/*.md,b.md'`. Init scans the repo, shows what it found, and offers to bless the existing spec files.
-
-Every spec change is gated work: it's verified against YOUR captured prompts, and **on PASS it is blessed automatically** as standing intent. Each changed file matching the patterns is blessed individually (stored under `.tribunal/blessed/`, mirrored paths); the standing intent fed to the contract compiler is the combination of all blessed files (size-capped). A spec changed with no captured user intent behind it is never blessed — the report warns instead.
-
-Doc-like files (spec/plan-named) changed OUTSIDE the configured locations are flagged in the watch feed — visible drift, never silently tracked. The locations are ratified by YOU at init; the worker is told them via the CLAUDE.md block. The worker can never promote its own files to standing intent.
-
-Trust comes from the independent verifier, not from the worker. `tribunal init` offers to bless pre-existing specs; `tribunal approve <file>` remains as a manual escape hatch only.
-
-### Autonomy modes
-
-| Mode | Behavior |
-|------|----------|
-| `approval` (default) | On each commit the watch pane asks once — Enter accepts the drafted intent, typing replaces it, `s` skips the gate; 60s timeout proceeds best-guess and stamps the case `[unconfirmed]`. |
-| `auto` | Verifies unattended. |
-
-Both modes: objections always surface, baseline never advances past objected work.
-
-Set via `tribunal init --mode auto` or the prompt.
-
-Behavior:
-- Empty deltas auto-advance (no-op commits skip verification)
-- `OBJECTION` keeps the baseline; delta accumulates until resolved
-- Every case appends to `.tribunal/history.jsonl`
-- Agent runs have a 10-minute hard timeout
-- Advisory-only — nothing blocks your work
-
-## Coming back: review, re-audit, arbitrate, ship
-
-When you return to a branch with unverified commits or objections, you have four commands to catch up and decide what to ship.
-
-### `tribunal log`
-
-Shows every commit since the baseline with its verdict badge and verification distance.
-
-```
-2a5f3c2  ✅  bump version        [baseline]
-8b1d7e4  ✅  add dark mode       +1
-5c2e8f1  ⚠️   fix nav (objection) +2
-a9d3b5e  -    draft tooltip      +3
-f7e1c2a  *    arbitrated: spec-gap +4
-```
-
-Meanings:
-- `✅` — PASS (observer said this commit meets intent)
-- `⚠️` — OBJECTION (observer flagged a spec gap, real bug, noise, or contract ambiguity)
-- `-` — not yet verified (queued for next `tribunal review`)
-- `*` — arbitrated (you ruled on an objection; the ruling is stored in `.tribunal/history.jsonl`)
-
-The rightmost number is "commits ahead of verified baseline."
-
-### `tribunal review`
-
-Interactive catch-up: step through unverified or objected commits, one per screen.
-
-```
-$ tribunal review
-═══════════════════════════════════════════════════════════════
-Commit: 8b1d7e4 (add dark mode)
-Verdict: ⚠️  OBJECTION — spec-gap
-Goal: User should be able to toggle theme
-Evidence: CSS added but no toggle button found
-Spec changes: none
-Open questions: where should the toggle live?
-═══════════════════════════════════════════════════════════════
-
-Actions: [Enter] next  [d]iff  [a] re-audit  [v] arbitrate  [b] branch  [q]uit
-```
-
-Commands:
-- **Enter** — accept this verdict (move to next commit)
-- **d** — show git diff for this commit
-- **a** — re-run the observer against this commit's ORIGINAL intent (never touches baseline)
-- **v** — you rule on the objection; pick: `real-bug` | `spec-gap` | `noise` | `contract-ambiguity`; your ruling is recorded in `.tribunal/history.jsonl` as the ground truth
-- **b** — branch from this commit (useful if you want to edit/rebase before deciding)
-- **q** — quit (unprocessed commits stay in queue)
-
-### `tribunal audit <sha|a..b>`
-
-Re-run the observer on any commit or range against its ORIGINAL intent. Never touches the baseline; the audit verdict is appended to the case history (so a re-audit PASS can unblock `tribunal push`).
-
-```bash
-tribunal audit 8b1d7e4          # re-audit one commit
-tribunal audit 2a5f3c2..HEAD   # re-audit all commits since baseline
-```
-
-Use this when you want to know "what would the observer say NOW about this commit?" (e.g., after you've fixed the underlying code).
-
-### `tribunal push [--remote origin] [--branch X] [--force]`
-
-Push commits to a branch, but only if they're verified (PASS), baseline-covered, or you've arbitrated them. Lists exactly what's blocking. GitHub auth/remotes stay with git/gh; Tribunal only gates.
-
-```bash
-$ tribunal push
-✖ 2 unverified commit(s) blocking push:
-  5c2e8f1 fix nav  ⚠ unarbitrated objection
-  a9d3b5e draft tooltip  — never verified
-verify them (commit while `tribunal watch` runs), re-audit, arbitrate in `tribunal review` — or push anyway with --force
-
-$ tribunal push --force
-✔ pushed my-branch to origin
-```
-
-Options:
-- `--remote origin` — specify target remote (default: origin)
-- `--branch X` — push to a specific branch (default: current branch)
-- `--force` — override blockage (for known-good commits or emergency bypass)
-
-### `tribunal ship [--remote origin] [--branch X] [--dry-run]`
-
-Ship verified work end-to-end: gate first (same coverage rules as `tribunal push`, NO `--force` — that stays with `tribunal push --force`), then hand your configured WORKER agent an interactive session with a full publish brief.
-
-The publish brief contains:
-- The verified commits to publish (goals, badges, remote/upstream state)
-- Whether `gh` CLI is available
-- Standing instructions: push, set upstream if missing, open PRs when appropriate, draft PR descriptions from the verified goals, and **ASK the user when anything is ambiguous** (target branch, diverged remote, protected branch, etc.)
-
-The agent pushes, sets upstream, and opens PRs on your behalf. It never rewrites history and never pushes commits beyond the verified set.
-
-```bash
-$ tribunal ship
-▸ handing off to claude — it can ask you questions and will publish
-
-$ tribunal ship --dry-run
-# prints the publish brief without spawning — inspect what the agent will see
-```
-
-Options:
-- `--remote origin` — specify target remote (default: origin)
-- `--branch X` — specify target branch (default: current branch)
-- `--dry-run` — print the publish brief without spawning the agent
-
-### Example: catching up on a feature branch
-
-```
-$ tribunal log
-abc1234  ✅  init schema      [baseline]
-def5678  ⚠️  add user type    +1
-ghi9abc  -   add endpoint     +2
-
-$ tribunal review
-[1/2] Commit: def5678 (add user type)
-Verdict: ⚠️  OBJECTION — spec-gap
-Goal: Add a User GraphQL type
-Evidence: Type added, but `email` field is missing per spec
-Spec changes: none
-> d (show diff)
-> a (re-audit — observer says PASS this time after manual review)
-> v (rule: noise — this field wasn't required, I checked the spec)
-✔ Recorded: spec-gap objection → you ruled noise
-
-[2/2] Commit: ghi9abc (add endpoint)
-Verdict: - (not yet verified)
-> a (re-audit)
-[observer] PASS
-> Enter (accept)
-
-$ tribunal push
-✅ Pushed 2 commits to origin/feature-x
-```
-
-Walking skeleton shipped. NOT YET: two-phase blind adversary with conductor-run tests,
-SQLite state machine, selective gating. See
-`docs/superpowers/specs/2026-06-10-cross-vendor-verification-gate-design.md`.
+Design docs live in [`docs/superpowers/specs/`](docs/superpowers/specs/) and the full implementation history in [`docs/superpowers/plans/`](docs/superpowers/plans/).

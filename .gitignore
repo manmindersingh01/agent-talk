@@ -3,3 +3,5 @@ dist/
 .tribunal/
 tribunal/
 *.tsbuildinfo
+.claude/
+.DS_Store
